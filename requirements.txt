@@ -2,3 +2,6 @@ streamlit
 pymorphy3
 python-docx
 scikit-learn
+fastapi
+uvicorn
+
