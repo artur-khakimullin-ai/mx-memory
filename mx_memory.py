@@ -65,7 +65,19 @@ class MXMemory:
                 created_at TEXT
             )
         """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS corp_chat (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                branch TEXT NOT NULL,
+                author TEXT NOT NULL,
+                role TEXT NOT NULL,
+                message TEXT NOT NULL,
+                is_directive INTEGER DEFAULT 0,
+                created_at TEXT
+            )
+        """)
         self.conn.commit()
+
 
     @staticmethod
     def _sha256(text: str) -> str:
@@ -183,3 +195,53 @@ class MXMemory:
             (user_id,)
         ).fetchall()
         return [{"id": r[0], "subject": r[1], "predicate": r[2], "object": r[3], "modality": r[4], "status": r[5], "sha256": r[6], "created_at": r[7]} for r in rows]
+
+    def add_chat_msg(self, branch: str, author: str, role: str, message: str, is_directive: bool = False):
+        now = datetime.utcnow().strftime("%d.%m.%Y %H:%M")
+        self.conn.execute(
+            "INSERT INTO corp_chat (branch, author, role, message, is_directive, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (branch, author, role, message.strip(), int(is_directive), now)
+        )
+        self.conn.commit()
+
+    def get_chat_msgs(self, branch: str, is_admin: bool = False, limit: int = 40) -> List[Dict[str, Any]]:
+        if is_admin:
+            rows = self.conn.execute(
+                "SELECT id, branch, author, role, message, is_directive, created_at FROM corp_chat ORDER BY id DESC LIMIT ?",
+                (limit,)
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT id, branch, author, role, message, is_directive, created_at FROM corp_chat WHERE branch=? OR is_directive=1 ORDER BY id DESC LIMIT ?",
+                (branch, limit)
+            ).fetchall()
+        return [
+            {"id": r[0], "branch": r[1], "author": r[2], "role": r[3], "message": r[4], "is_directive": bool(r[5]), "created_at": r[6]}
+            for r in reversed(rows)
+        ]
+
+    def export_1c_csv(self, user_id: str = "default") -> bytes:
+        rows = self.conn.execute(
+            "SELECT id, subject, predicate, object, condition_if, exception_unless, modality, status, sha256, created_at FROM quintuplets WHERE user_id=? ORDER BY id DESC",
+            (user_id,)
+        ).fetchall()
+        lines = ["ID;Субъект;Предикат;Объект;Условие_IF;Исключение_UNLESS;Модальность;Статус;SHA256;Дата"]
+        for r in rows:
+            clean = [str(x or "").replace(";", ",").replace("\n", " ") for x in r]
+            lines.append(";".join(clean))
+        return "\r\n".join(lines).encode("cp1251", errors="replace")
+
+    def import_1c_csv(self, raw_bytes: bytes, user_id: str = "default") -> int:
+        try:
+            txt = raw_bytes.decode("cp1251")
+        except Exception:
+            txt = raw_bytes.decode("utf-8", errors="ignore")
+        added_cnt = 0
+        for ln in txt.splitlines()[1:]:
+            parts = [p.strip() for p in ln.split(";")]
+            if len(parts) >= 4 and parts[1] and parts[2]:
+                sent = f"{parts[1]} {parts[2]} {parts[3]}."
+                self.add(sent, user_id=user_id)
+                added_cnt += 1
+        return added_cnt
+
