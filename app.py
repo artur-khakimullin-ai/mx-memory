@@ -148,56 +148,69 @@ with tab1:
     )
     c_in1, c_in2 = st.columns([3, 2])
     with c_in1:
-        in_text = st.text_area("Текст договора, приказа или регламента:", value=sample_txt, height=140)
+        doc_title_in = st.text_input("Название регламента / приказа (при ручном вводе):", value="Регламент_поставки_2026.docx")
+        in_text = st.text_area("Текст договора, приказа или регламента:", value=sample_txt, height=130)
     with c_in2:
-        up_file = st.file_uploader("Или загрузите документ (.docx / .txt):", type=["docx", "txt"])
-        if up_file:
-            in_text = read_doc_file(up_file)
-            st.success(f"Загружен файл: {up_file.name}")
+        up_files = st.file_uploader("Пакетная загрузка документов (.docx / .txt, до 5 МБ):", type=["docx", "txt"], accept_multiple_files=True)
+        if up_files:
+            st.success(f"Выбрано документов для индексации: {len(up_files)}")
 
-    if st.button("Скомпилировать в квинтуплеты и сохранить", type="primary"):
-        if not in_text.strip():
-            st.warning("Введите текст или загрузите файл для обработки.")
+    if st.button("Скомпилировать документы в память (CPU)", type="primary"):
+        res = []
+        if up_files:
+            for f in up_files:
+                txt_f = read_doc_file(f)
+                if txt_f.strip():
+                    res.extend(mem.add(txt_f, user_id=user_id, doc_name=f.name))
+        elif in_text.strip():
+            res = mem.add(in_text, user_id=user_id, doc_name=doc_title_in.strip() or "Ручной ввод")
+        if not res:
+            st.warning("Введите текст или выберите файлы для обработки.")
         else:
-            res = mem.add(in_text, user_id=user_id)
             st.success(f"Скомпилировано узлов на CPU: {len(res)} (расход токенов LLM: 0)")
-            for item in res:
-                homo_note = f" | Омографы: <b>{item['homographs']}</b>" if item.get("homographs") else ""
+            for item in res[:25]:
                 st.markdown(f"""
                 <div class="mx-card">
                   <div style="display:flex; justify-content:space-between; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
                     <b>{item['subject']} → {item['predicate']} → {item['object']}</b>
-                    <span class="mx-tag">{item['modality']} • {item['bell_status']}</span>
+                    <span class="mx-tag">{item['doc_name']} • {item['modality']} • {item['bell_status']}</span>
                   </div>
                   <div style="font-size:12.5px; color:#5E5D59;">
-                    Условие (IF): <b>{item['condition_if'] or 'нет'}</b> • Исключение (UNLESS): <b>{item['exception_unless'] or 'нет'}</b> • Отрицание: <b>{'Да' if item['negation'] else 'Нет'}</b>{homo_note}
+                    Условие (IF): <b>{item['condition_if'] or 'нет'}</b> • Исключение (UNLESS): <b>{item['exception_unless'] or 'нет'}</b> • SHA-256: <code>{item['sha256'][:14]}...</code>
                   </div>
-                  <div style="font-size:11px; color:#8E8C86; margin-top:4px;">SHA-256: {item['sha256']}</div>
                 </div>
                 """, unsafe_allow_html=True)
                 if item["archived"]:
-                    st.warning(f"Обнаружено и заархивировано противоречие с более ранним правилом (ID: {item['archived'][0]['archived_id']}).")
+                    st.warning(f"Обнаружено противоречие с документом «{item['archived'][0].get('old_doc', 'архив')}» (ID: {item['archived'][0]['archived_id']}).")
 
 with tab2:
-    q_str = st.text_input("Поисковый запрос (понимает любые падежи и словоформы):", placeholder="Например: приостановка отгрузок или подписание акта")
-    if st.button("Найти проверенные факты", type="primary"):
-        hits = mem.search(q_str, user_id=user_id)
+    s_c1, s_c2, s_c3 = st.columns([3, 2, 2])
+    with s_c1:
+        q_str = st.text_input("Тематика или суть вопроса (без знания названия файла):", placeholder="Например: отгрузка товара или сроки подписания акта")
+    with s_c2:
+        must_w = st.text_input("Обязательные слова (через пробел):", placeholder="Например: госконтракт дней")
+    with s_c3:
+        cond_flt = st.selectbox("Фильтр условий и норм:", ["Все", "Только с условиями (IF)", "Только с исключениями (UNLESS)", "ОБЯЗАННОСТЬ", "ПРАВО", "ЗАПРЕТ"])
+    if st.button("Найти документ и проверенные нормы", type="primary"):
+        hits = mem.search(q_str, user_id=user_id, must_words=must_w, cond_filter=cond_flt)
         if not hits:
-            st.info("Точных совпадений в активных квинтуплетах не найдено.")
+            st.info("Документов по заданной тематике и условиям не найдено.")
         else:
+            found_docs = list(dict.fromkeys(h["doc_name"] for h in hits))
+            st.success(f"Найдено в документах ({len(found_docs)}): {', '.join(found_docs)}")
             for h in hits:
                 st.markdown(f"""
                 <div class="mx-card">
-                  <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-                    <b>{h['subject']} — {h['predicate']} — {h['object']}</b>
-                    <span class="mx-tag">{h['modality']}</span>
+                  <div style="display:flex; justify-content:space-between; margin-bottom:4px; flex-wrap:wrap; gap:6px;">
+                    <b>Документ: {h['doc_name']}</b>
+                    <span class="mx-tag">{h['modality']} • SHA-256: {h['sha256'][:12]}</span>
                   </div>
-                  <div style="font-size:13px; color:#141413; margin-bottom:4px;">Первоисточник: «{h['source']}»</div>
-                  <div style="font-size:12px; color:#5E5D59;">
-                    Условие: <b>{h['condition_if'] or '—'}</b> | Исключение: <b>{h['exception_unless'] or '—'}</b> | SHA-256: <code>{h['sha256'][:16]}...</code>
-                  </div>
+                  <div style="font-size:13.5px; font-weight:700; color:#141413; margin-bottom:4px;">{h['subject']} — {h['predicate']} — {h['object']}</div>
+                  <div style="font-size:13px; color:#141413; margin-bottom:4px;">Цитата: «{h['source']}»</div>
+                  <div style="font-size:12px; color:#5E5D59;">Условие (IF): <b>{h['condition_if'] or '—'}</b> | Исключение (UNLESS): <b>{h['exception_unless'] or '—'}</b></div>
                 </div>
                 """, unsafe_allow_html=True)
+
 
 with tab3:
     hist = mem.history(user_id=user_id)
