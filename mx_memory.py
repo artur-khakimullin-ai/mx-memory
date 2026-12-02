@@ -6,6 +6,8 @@ from functools import lru_cache
 from datetime import datetime
 from typing import Dict, List, Any
 import pymorphy3
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
 
 _MORPH = pymorphy3.MorphAnalyzer()
 
@@ -22,6 +24,13 @@ _HOMOGRAPH_MARKERS = {
     "хлопок": ({"ткань", "рубаш", "волокн", "бел", "посе"}, "хлопок (материал)")
 }
 
+_ABBR_PATTERN = re.compile(r'\b(п|пп|ст|ч|г|гг|р|руб|коп|тыс|млн|млрд|им|ул|д|кв|рис|табл|см|др|пр|т\.д|т\.п)\.', re.I)
+
+def _safe_split_sentences(text: str) -> List[str]:
+    protected = _ABBR_PATTERN.sub(lambda m: m.group(1) + "<DOT>", text.strip())
+    raw = re.split(r'(?<=[.!?])\s+(?=[А-ЯЁA-Z0-9«"-(])', protected)
+    return [s.replace("<DOT>", ".").strip() for s in raw if len(s.strip()) > 3]
+
 def _resolve_homographs(sentence: str) -> List[str]:
     words = re.findall(r'[А-ЯЁа-яё]+', sentence.lower())
     notes = []
@@ -34,10 +43,6 @@ def _resolve_homographs(sentence: str) -> List[str]:
     return notes
 
 class MXMemory:
-    """
-    MX-Memory Engine (MXPro 5.0 Core) — детерминированная система памяти
-    и компилятор квинтуплетов на CPU без GPU и LLM-галлюцинаций.
-    """
     def __init__(self, db_path: str = "mx_memory.db"):
         self.db_path = db_path
         self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
@@ -46,39 +51,24 @@ class MXMemory:
     def _init_db(self):
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS quintuplets (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id TEXT NOT NULL,
-                subject TEXT NOT NULL,
-                subject_lemma TEXT NOT NULL,
-                predicate TEXT NOT NULL,
-                predicate_lemma TEXT NOT NULL,
-                object TEXT NOT NULL,
-                condition_if TEXT,
-                exception_unless TEXT,
-                negation INTEGER DEFAULT 0,
-                modality TEXT,
-                homographs TEXT,
-                gent_chain INTEGER DEFAULT 0,
-                source_text TEXT,
-                sha256 TEXT,
-                status TEXT DEFAULT 'ACTIVE',
-                created_at TEXT
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL,
+                subject TEXT NOT NULL, subject_lemma TEXT NOT NULL,
+                predicate TEXT NOT NULL, predicate_lemma TEXT NOT NULL,
+                object TEXT NOT NULL, condition_if TEXT, exception_unless TEXT,
+                negation INTEGER DEFAULT 0, modality TEXT, homographs TEXT,
+                gent_chain INTEGER DEFAULT 0, source_text TEXT, sha256 TEXT,
+                status TEXT DEFAULT 'ACTIVE', created_at TEXT
             )
         """)
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_mx_active ON quintuplets (user_id, status, subject_lemma, predicate_lemma)")
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS corp_chat (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                branch TEXT NOT NULL,
-                author TEXT NOT NULL,
-                role TEXT NOT NULL,
-                message TEXT NOT NULL,
-                is_directive INTEGER DEFAULT 0,
-                created_at TEXT
+                id INTEGER PRIMARY KEY AUTOINCREMENT, branch TEXT NOT NULL,
+                author TEXT NOT NULL, role TEXT NOT NULL, message TEXT NOT NULL,
+                is_directive INTEGER DEFAULT 0, created_at TEXT
             )
         """)
         self.conn.commit()
-
-
     @staticmethod
     def _sha256(text: str) -> str:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -86,28 +76,36 @@ class MXMemory:
     def _compile_quintuplet(self, sentence: str) -> Dict[str, Any]:
         cond_m = re.search(r'(?:если|при условии, что|в случае, если|в случае)\s+([^,.;]+)', sentence, re.I)
         exc_m = re.search(r'(?:за исключением|кроме|не распространяется на|если иное не)\s+([^,.;]+)', sentence, re.I)
-        neg = int(bool(re.search(r'\b(не|ни|нельзя|запрещено|не вправе|отсутствует)\b', sentence, re.I)))
+        neg = int(bool(re.search(r'\b(не|ни|нельзя|запрещено|не вправе|отсутствует|не допускается)\b', sentence, re.I)))
 
         modality = "ФАКТ"
         if re.search(r'\b(обязан|должен|подлежит|обязуется)\b', sentence, re.I):
             modality = "ОБЯЗАННОСТЬ"
         elif re.search(r'\b(вправе|может|имеет право|разрешается)\b', sentence, re.I):
             modality = "ПРАВО"
+        elif re.search(r'\b(запрещено|не вправе|не допускается|нельзя)\b', sentence, re.I):
+            modality = "ЗАПРЕТ"
 
         main_clause = re.split(
             r',?\s*(?:если|при условии|за исключением|кроме|не распространяется на)\b', sentence, maxsplit=1, flags=re.I
         )[0].strip(" .,;")
         words = re.findall(r'[А-ЯЁа-яёA-Za-z0-9-]+', main_clause)
-
         parsed = [_parse_word(w.lower()) for w in words]
+
         cases = [p[2] for p in parsed if p[1] in ("NOUN", "ADJF", "PRTF") and p[2]]
         gent_chain = sum(1 for j in range(len(cases) - 2) if cases[j] == cases[j + 1] == cases[j + 2] == "gent")
 
         pred_idx = next(
-            (i for i, (w, p) in enumerate(zip(words, parsed)) if p[1] in ("VERB", "INFN", "ADJS") or w.lower() in ("вправе", "может", "обязан", "должен")),
+            (i for i, (w, p) in enumerate(zip(words, parsed)) if p[1] in ("VERB", "INFN", "ADJS") or w.lower() in ("вправе", "может", "обязан", "должен", "нельзя")),
             -1
         )
-        if pred_idx > 0:
+        if pred_idx == 0 or (pred_idx == 1 and words[0].lower() == "не"):
+            pred = " ".join(words[:pred_idx + 1])
+            pred_lem = parsed[pred_idx][0]
+            subj = " ".join(words[pred_idx + 1:]) or "ОБЪЕКТ_НОРМЫ"
+            subj_lem = " ".join(parsed[k][0] for k in range(pred_idx + 1, len(words)) if parsed[k][1] in ("NOUN", "ADJF")) or subj.lower()
+            obj = "РЕГЛАМЕНТ / ТРЕБОВАНИЕ"
+        elif pred_idx > 0:
             subj = " ".join(words[:pred_idx])
             subj_lem = " ".join(parsed[k][0] for k in range(pred_idx) if parsed[k][1] in ("NOUN", "ADJF", "NPRO")) or parsed[0][0]
             if pred_idx + 1 < len(words) and parsed[pred_idx + 1][1] == "INFN":
@@ -126,24 +124,16 @@ class MXMemory:
             obj = " ".join(words[2:]) or "НЕ_УКАЗАНО"
 
         return {
-            "subject": subj,
-            "subject_lemma": subj_lem,
-            "predicate": pred,
-            "predicate_lemma": pred_lem,
-            "object": obj,
-            "condition_if": cond_m.group(1).strip() if cond_m else None,
-            "exception_unless": exc_m.group(1).strip() if exc_m else None,
-            "negation": neg,
-            "modality": modality,
-            "homographs": ", ".join(_resolve_homographs(sentence)) or None,
-            "gent_chain": gent_chain
+            "subject": subj, "subject_lemma": subj_lem, "predicate": pred, "predicate_lemma": pred_lem,
+            "object": obj, "condition_if": cond_m.group(1).strip() if cond_m else None,
+            "exception_unless": exc_m.group(1).strip() if exc_m else None, "negation": neg,
+            "modality": modality, "homographs": ", ".join(_resolve_homographs(sentence)) or None, "gent_chain": gent_chain
         }
 
     def add(self, text: str, user_id: str = "default") -> List[Dict[str, Any]]:
-        sentences = [s.strip() for s in re.split(r'(?<=[.!?])\s+', text.strip()) if len(s.strip()) > 3]
+        sentences = _safe_split_sentences(text)
         added = []
         now = datetime.utcnow().isoformat()
-
         for sent in sentences:
             q = self._compile_quintuplet(sent)
             h = self._sha256(sent)
@@ -156,7 +146,6 @@ class MXMemory:
                 if old_obj.lower() != q["object"].lower() or old_neg != q["negation"]:
                     self.conn.execute("UPDATE quintuplets SET status='ARCHIVED' WHERE id=?", (row_id,))
                     conflicts.append({"archived_id": row_id, "old_object": old_obj, "old_sha256": old_hash})
-
             self.conn.execute(
                 """INSERT INTO quintuplets
                    (user_id, subject, subject_lemma, predicate, predicate_lemma, object, condition_if, exception_unless, negation, modality, homographs, gent_chain, source_text, sha256, status, created_at)
@@ -164,24 +153,40 @@ class MXMemory:
                 (user_id, q["subject"], q["subject_lemma"], q["predicate"], q["predicate_lemma"], q["object"], q["condition_if"], q["exception_unless"], q["negation"], q["modality"], q["homographs"], q["gent_chain"], sent, h, now)
             )
             added.append({**q, "sha256": h, "bell_status": "CONFLICT_RESOLVED" if conflicts else "CONSISTENT", "archived": conflicts})
-
         self.conn.commit()
         return added
 
     def search(self, query: str, user_id: str = "default", limit: int = 5) -> List[Dict[str, Any]]:
-        q_words = re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', query.lower())
-        q_lemmas = {_parse_word(w)[0] for w in q_words} | set(q_words)
         rows = self.conn.execute(
             "SELECT id, subject, predicate, object, condition_if, exception_unless, negation, modality, source_text, sha256 FROM quintuplets WHERE user_id=? AND status='ACTIVE'",
             (user_id,)
         ).fetchall()
-        scored = []
+        if not rows or not query.strip():
+            return []
+        q_words = re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', query.lower())
+        q_lemmas = {_parse_word(w)[0] for w in q_words} | set(q_words)
+        q_norm_str = " ".join(_parse_word(w)[0] for w in q_words) or query.lower()
+
+        docs_norm = []
         for r in rows:
-            hay_words = re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', f"{r[1]} {r[2]} {r[3]} {r[4] or ''} {r[5] or ''}".lower())
-            hay_lemmas = {_parse_word(w)[0] for w in hay_words} | set(hay_words)
-            score = len(q_lemmas & hay_lemmas)
-            if score > 0:
-                scored.append((score, {
+            hw = re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', f"{r[1]} {r[2]} {r[3]} {r[4] or ''} {r[5] or ''} {r[8]}".lower())
+            docs_norm.append(" ".join(_parse_word(w)[0] for w in hw))
+
+        vec_scores = [0.0] * len(rows)
+        try:
+            vec = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5))
+            mat = vec.fit_transform(docs_norm + [q_norm_str])
+            vec_scores = cosine_similarity(mat[-1], mat[:-1]).flatten().tolist()
+        except Exception:
+            pass
+
+        scored = []
+        for idx, r in enumerate(rows):
+            hl = set(docs_norm[idx].split())
+            lex_score = len(q_lemmas & hl)
+            total_score = lex_score * 1.5 + vec_scores[idx] * 2.0
+            if lex_score > 0 or vec_scores[idx] >= 0.18:
+                scored.append((total_score, {
                     "id": r[0], "subject": r[1], "predicate": r[2], "object": r[3],
                     "condition_if": r[4], "exception_unless": r[5], "negation": bool(r[6]),
                     "modality": r[7], "source": r[8], "sha256": r[9]
@@ -206,29 +211,16 @@ class MXMemory:
 
     def get_chat_msgs(self, branch: str, is_admin: bool = False, limit: int = 40) -> List[Dict[str, Any]]:
         if is_admin:
-            rows = self.conn.execute(
-                "SELECT id, branch, author, role, message, is_directive, created_at FROM corp_chat ORDER BY id DESC LIMIT ?",
-                (limit,)
-            ).fetchall()
+            rows = self.conn.execute("SELECT id, branch, author, role, message, is_directive, created_at FROM corp_chat ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         else:
-            rows = self.conn.execute(
-                "SELECT id, branch, author, role, message, is_directive, created_at FROM corp_chat WHERE branch=? OR is_directive=1 ORDER BY id DESC LIMIT ?",
-                (branch, limit)
-            ).fetchall()
-        return [
-            {"id": r[0], "branch": r[1], "author": r[2], "role": r[3], "message": r[4], "is_directive": bool(r[5]), "created_at": r[6]}
-            for r in reversed(rows)
-        ]
+            rows = self.conn.execute("SELECT id, branch, author, role, message, is_directive, created_at FROM corp_chat WHERE branch=? OR is_directive=1 ORDER BY id DESC LIMIT ?", (branch, limit)).fetchall()
+        return [{"id": r[0], "branch": r[1], "author": r[2], "role": r[3], "message": r[4], "is_directive": bool(r[5]), "created_at": r[6]} for r in reversed(rows)]
 
     def export_1c_csv(self, user_id: str = "default") -> bytes:
-        rows = self.conn.execute(
-            "SELECT id, subject, predicate, object, condition_if, exception_unless, modality, status, sha256, created_at FROM quintuplets WHERE user_id=? ORDER BY id DESC",
-            (user_id,)
-        ).fetchall()
+        rows = self.conn.execute("SELECT id, subject, predicate, object, condition_if, exception_unless, modality, status, sha256, created_at FROM quintuplets WHERE user_id=? ORDER BY id DESC", (user_id,)).fetchall()
         lines = ["ID;Субъект;Предикат;Объект;Условие_IF;Исключение_UNLESS;Модальность;Статус;SHA256;Дата"]
         for r in rows:
-            clean = [str(x or "").replace(";", ",").replace("\n", " ") for x in r]
-            lines.append(";".join(clean))
+            lines.append(";".join(str(x or "").replace(";", ",").replace("\n", " ") for x in r))
         return "\r\n".join(lines).encode("cp1251", errors="replace")
 
     def import_1c_csv(self, raw_bytes: bytes, user_id: str = "default") -> int:
@@ -240,8 +232,6 @@ class MXMemory:
         for ln in txt.splitlines()[1:]:
             parts = [p.strip() for p in ln.split(";")]
             if len(parts) >= 4 and parts[1] and parts[2]:
-                sent = f"{parts[1]} {parts[2]} {parts[3]}."
-                self.add(sent, user_id=user_id)
+                self.add(f"{parts[1]} {parts[2]} {parts[3]}.", user_id=user_id)
                 added_cnt += 1
         return added_cnt
-
