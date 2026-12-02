@@ -56,11 +56,16 @@ class MXMemory:
                 predicate TEXT NOT NULL, predicate_lemma TEXT NOT NULL,
                 object TEXT NOT NULL, condition_if TEXT, exception_unless TEXT,
                 negation INTEGER DEFAULT 0, modality TEXT, homographs TEXT,
-                gent_chain INTEGER DEFAULT 0, source_text TEXT, sha256 TEXT,
-                status TEXT DEFAULT 'ACTIVE', created_at TEXT
+                gent_chain INTEGER DEFAULT 0, source_text TEXT, doc_name TEXT DEFAULT 'Ручной ввод',
+                sha256 TEXT, status TEXT DEFAULT 'ACTIVE', created_at TEXT
             )
         """)
+        try:
+            self.conn.execute("ALTER TABLE quintuplets ADD COLUMN doc_name TEXT DEFAULT 'Ручной ввод'")
+        except Exception:
+            pass
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_mx_active ON quintuplets (user_id, status, subject_lemma, predicate_lemma)")
+
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS corp_chat (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, branch TEXT NOT NULL,
@@ -130,7 +135,7 @@ class MXMemory:
             "modality": modality, "homographs": ", ".join(_resolve_homographs(sentence)) or None, "gent_chain": gent_chain
         }
 
-    def add(self, text: str, user_id: str = "default") -> List[Dict[str, Any]]:
+    def add(self, text: str, user_id: str = "default", doc_name: str = "Ручной ввод") -> List[Dict[str, Any]]:
         sentences = _safe_split_sentences(text)
         added = []
         now = datetime.utcnow().isoformat()
@@ -138,38 +143,41 @@ class MXMemory:
             q = self._compile_quintuplet(sent)
             h = self._sha256(sent)
             cur = self.conn.execute(
-                "SELECT id, object, negation, sha256 FROM quintuplets WHERE user_id=? AND subject_lemma=? AND predicate_lemma=? AND status='ACTIVE'",
+                "SELECT id, object, negation, sha256, doc_name FROM quintuplets WHERE user_id=? AND subject_lemma=? AND predicate_lemma=? AND status='ACTIVE'",
                 (user_id, q["subject_lemma"], q["predicate_lemma"])
             )
             conflicts = []
-            for row_id, old_obj, old_neg, old_hash in cur.fetchall():
+            for row_id, old_obj, old_neg, old_hash, old_doc in cur.fetchall():
                 if old_obj.lower() != q["object"].lower() or old_neg != q["negation"]:
                     self.conn.execute("UPDATE quintuplets SET status='ARCHIVED' WHERE id=?", (row_id,))
-                    conflicts.append({"archived_id": row_id, "old_object": old_obj, "old_sha256": old_hash})
+                    conflicts.append({"archived_id": row_id, "old_object": old_obj, "old_doc": old_doc, "old_sha256": old_hash})
             self.conn.execute(
                 """INSERT INTO quintuplets
-                   (user_id, subject, subject_lemma, predicate, predicate_lemma, object, condition_if, exception_unless, negation, modality, homographs, gent_chain, source_text, sha256, status, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)""",
-                (user_id, q["subject"], q["subject_lemma"], q["predicate"], q["predicate_lemma"], q["object"], q["condition_if"], q["exception_unless"], q["negation"], q["modality"], q["homographs"], q["gent_chain"], sent, h, now)
+                   (user_id, subject, subject_lemma, predicate, predicate_lemma, object, condition_if, exception_unless, negation, modality, homographs, gent_chain, source_text, doc_name, sha256, status, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)""",
+                (user_id, q["subject"], q["subject_lemma"], q["predicate"], q["predicate_lemma"], q["object"], q["condition_if"], q["exception_unless"], q["negation"], q["modality"], q["homographs"], q["gent_chain"], sent, doc_name, h, now)
             )
-            added.append({**q, "sha256": h, "bell_status": "CONFLICT_RESOLVED" if conflicts else "CONSISTENT", "archived": conflicts})
+            added.append({**q, "doc_name": doc_name, "sha256": h, "bell_status": "CONFLICT_RESOLVED" if conflicts else "CONSISTENT", "archived": conflicts})
         self.conn.commit()
         return added
 
-    def search(self, query: str, user_id: str = "default", limit: int = 5) -> List[Dict[str, Any]]:
+
+    def search(self, query: str, user_id: str = "default", must_words: str = "", cond_filter: str = "Все", limit: int = 10) -> List[Dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT id, subject, predicate, object, condition_if, exception_unless, negation, modality, source_text, sha256 FROM quintuplets WHERE user_id=? AND status='ACTIVE'",
+            "SELECT id, subject, predicate, object, condition_if, exception_unless, negation, modality, source_text, doc_name, sha256 FROM quintuplets WHERE user_id=? AND status='ACTIVE'",
             (user_id,)
         ).fetchall()
-        if not rows or not query.strip():
+        full_q = f"{query} {must_words}".strip()
+        if not rows or not full_q:
             return []
-        q_words = re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', query.lower())
+        q_words = re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', full_q.lower())
         q_lemmas = {_parse_word(w)[0] for w in q_words} | set(q_words)
-        q_norm_str = " ".join(_parse_word(w)[0] for w in q_words) or query.lower()
+        req_tokens = [_parse_word(w)[0] for w in re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', must_words.lower())]
+        q_norm_str = " ".join(_parse_word(w)[0] for w in q_words) or full_q.lower()
 
         docs_norm = []
         for r in rows:
-            hw = re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', f"{r[1]} {r[2]} {r[3]} {r[4] or ''} {r[5] or ''} {r[8]}".lower())
+            hw = re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', f"{r[1]} {r[2]} {r[3]} {r[4] or ''} {r[5] or ''} {r[8]} {r[9] or ''}".lower())
             docs_norm.append(" ".join(_parse_word(w)[0] for w in hw))
 
         vec_scores = [0.0] * len(rows)
@@ -182,24 +190,33 @@ class MXMemory:
 
         scored = []
         for idx, r in enumerate(rows):
+            if cond_filter == "Только с условиями (IF)" and not r[4]:
+                continue
+            if cond_filter == "Только с исключениями (UNLESS)" and not r[5]:
+                continue
+            if cond_filter != "Все" and cond_filter in ("ОБЯЗАННОСТЬ", "ПРАВО", "ЗАПРЕТ") and r[7] != cond_filter:
+                continue
             hl = set(docs_norm[idx].split())
+            if req_tokens and not all(rt in hl or rt in r[8].lower() for rt in req_tokens):
+                continue
             lex_score = len(q_lemmas & hl)
             total_score = lex_score * 1.5 + vec_scores[idx] * 2.0
-            if lex_score > 0 or vec_scores[idx] >= 0.18:
+            if lex_score > 0 or vec_scores[idx] >= 0.16:
                 scored.append((total_score, {
                     "id": r[0], "subject": r[1], "predicate": r[2], "object": r[3],
                     "condition_if": r[4], "exception_unless": r[5], "negation": bool(r[6]),
-                    "modality": r[7], "source": r[8], "sha256": r[9]
+                    "modality": r[7], "source": r[8], "doc_name": r[9] or "Ручной ввод", "sha256": r[10]
                 }))
         scored.sort(key=lambda x: x[0], reverse=True)
         return [item[1] for item in scored[:limit]]
 
     def history(self, user_id: str = "default") -> List[Dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT id, subject, predicate, object, modality, status, sha256, created_at FROM quintuplets WHERE user_id=? ORDER BY id DESC",
+            "SELECT id, doc_name, subject, predicate, object, modality, status, sha256, created_at FROM quintuplets WHERE user_id=? ORDER BY id DESC",
             (user_id,)
         ).fetchall()
-        return [{"id": r[0], "subject": r[1], "predicate": r[2], "object": r[3], "modality": r[4], "status": r[5], "sha256": r[6], "created_at": r[7]} for r in rows]
+        return [{"id": r[0], "doc_name": r[1] or "Ручной ввод", "subject": r[2], "predicate": r[3], "object": r[4], "modality": r[5], "status": r[6], "sha256": r[7], "created_at": r[8]} for r in rows]
+
 
     def add_chat_msg(self, branch: str, author: str, role: str, message: str, is_directive: bool = False):
         now = datetime.utcnow().strftime("%d.%m.%Y %H:%M")
