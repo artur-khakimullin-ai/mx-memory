@@ -59,10 +59,42 @@ st.markdown("""
   <div class="mx-sub">Находит нужный документ, дату договора, сумму, таблицу Excel, PDF, фото или видео среди неразобранных файлов.</div>
 </div>
 """, unsafe_allow_html=True)
-tab_user, tab_pro = st.tabs([
+
+with st.expander("Зачем нужен MX-Memory • Подробная инструкция и сравнение с западными аналогами", expanded=False):
+    st.markdown("""
+    **Для чего нужен сервис и почему он необходим каждому пользователю и компании:**
+    * **Обычному пользователю:** на компьютерах, ноутбуках и телефонах годами копятся тысячи неразобранных документов, сканов PDF, таблиц Excel, фото и видео. `MX-Memory` за секунды находит нужный файл по смыслу или расплывчатому описанию (даже если вы забыли название и папку) и раскладывает архив по датам (**Год / Месяц / День / Час**) без удаления и изменения исходных файлов.
+    * **Компаниям, бухгалтерии и госсектору:** западные ИИ-слои памяти требуют дорогих видеокарт, отправляют документы в зарубежные облака и «выдумывают» цифры. `MX-Memory` работает на обычном офисном процессоре (CPU), понимает условия («если») и исключения («кроме»), сверяет противоречия в договорах и напрямую обменивается данными с `1С`.
+
+    **Как пользоваться за 3 простых шага:**
+    1. **Подключите папку на диске или загрузите файлы** на первой вкладке (поддерживаются Word `.docx`, Excel `.xlsx`, PDF `.pdf`, текст `.txt`, фото и видео).
+    2. **Задайте вопрос своими словами** в окне поиска и нажмите **«Найти»** — система покажет точный файл, строку таблицы или страницу PDF.
+    3. **Для разбора больших архивов по датам** откройте вторую вкладку **«Систематизация по датам и расплывчатый поиск»**, а для работы с `1С`, печатью протоколов и нейросетями РФ — третью вкладку **«Для специалистов»**.
+    """)
+    st.markdown("""
+    <table class="mx-tbl">
+      <thead>
+        <tr>
+          <th style="width:24%;">Параметр</th>
+          <th style="width:36%;">Западные сервисы (Mem0, Letta, Zep)</th>
+          <th style="width:40%;">MX-Memory (Россия • MXPro 5.0)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><b>Оборудование и цена</b></td><td>Требуют дорогих видеокарт (GPU) и сжигают токены при каждом обращении к базе.</td><td><b>100% на обычном CPU (0 ₽ на GPU).</b> Индексация и поиск по дискам работают без расхода токенов.</td></tr>
+        <tr><td><b>Поиск по дискам, фото и видео</b></td><td>Только код SDK для программистов; не умеют индексировать папки с фото, видео и таблицами.</td><td><b>Полноценный поисковик в 1 клик:</b> Word, Excel, PDF, фото, видео и хронология Год / Месяц / День / Час.</td></tr>
+        <tr><td><b>Точность на договорах и цифрах</b></td><td>Нейросеть пересказывает текст и часто теряет исключения («кроме госконтрактов»).</td><td><b>Детерминированные квинтуплеты (IF / UNLESS):</b> точная цитата, лист Excel, страница PDF и аудит противоречий.</td></tr>
+        <tr><td><b>Безопасность и интеграция</b></td><td>Зарубежные серверы (риск утечки по 152-ФЗ), нет связи с 1С.</td><td><b>Закрытый контур РФ, обмен с 1С (Windows-1251),</b> печать протокола с кодом ЭЦП и мост к GigaChat / YandexGPT.</td></tr>
+      </tbody>
+    </table>
+    """, unsafe_allow_html=True)
+
+tab_user, tab_chrono, tab_pro = st.tabs([
     "Поиск по файлам и дискам",
+    "Систематизация по датам и расплывчатый поиск",
     "Для специалистов (Бухгалтерия, 1С, Сметчики, Руководство)"
 ])
+
 
 with tab_user:
     if "user_q" not in st.session_state:
@@ -160,8 +192,85 @@ with tab_user:
                         mem.add(txt_ext, user_id=user_id, doc_name=f.name)
                     c_docs += 1
             st.success(f"Готово! Добавлено в базу поиска: документов — {c_docs}, медиафайлов — {c_med}.")
+with tab_chrono:
+    st.markdown("""
+    <div class="mx-card">
+      <b>Хронологическая систематизация архивов и поиск по расплывчатым запросам</b>
+      <div style="font-size:13px; color:#5E5D59; margin-top:4px;">
+        Отбирайте документы, фото и видео по году, месяцу, дню и часу, получайте полный список всех возможных совпадений в отдельном окне и при необходимости создавайте упорядоченную копию папок без изменения и удаления исходных файлов.
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    all_media = mem.search_files_and_media("", user_id=user_id, limit=500)
+    years_opt = ["Все"] + sorted({r["f_year"] for r in all_media if r.get("f_year")}, reverse=True)
+    months_opt = ["Все"] + sorted({r["f_month"] for r in all_media if r.get("f_month")})
+    days_opt = ["Все"] + sorted({r["f_day"] for r in all_media if r.get("f_day")})
+    hours_opt = ["Все"] + sorted({r["f_hour"] for r in all_media if r.get("f_hour")})
+
+    fc1, fc2, fc3, fc4 = st.columns(4)
+    with fc1:
+        sel_year = st.selectbox("Год:", years_opt)
+    with fc2:
+        sel_month = st.selectbox("Месяц:", months_opt)
+    with fc3:
+        sel_day = st.selectbox("День:", days_opt)
+    with fc4:
+        sel_hour = st.selectbox("Час:", hours_opt)
+
+    fuzzy_q = st.text_input(
+        "Расплывчатый или широкий запрос (например: договор, фото, отчёт, 2026):",
+        placeholder="Оставьте пустым, чтобы показать все файлы за выбранную дату и час..."
+    )
+
+    if st.button("Показать полный список совпадений в отдельном окне", type="primary"):
+        matched_files = mem.search_files_and_media(
+            fuzzy_q, user_id=user_id, year=sel_year, month=sel_month, day=sel_day, hour=sel_hour, limit=200
+        )
+        matched_docs = mem.search(fuzzy_q, user_id=user_id, limit=50) if fuzzy_q.strip() else []
+        with st.container(border=True):
+            st.subheader(f"Окно результатов: найдено файлов ({len(matched_files)}) и смысловых совпадений ({len(matched_docs)})")
+            if not matched_files and not matched_docs:
+                st.info("За выбранный период или по данному запросу записей пока нет. Просканируйте папку ниже или загрузите файлы на первой вкладке.")
+            if matched_files:
+                tbl_files = [{
+                    "Имя файла / папки": r["file_name"],
+                    "Тип": r["file_kind"],
+                    "Год": r["f_year"],
+                    "Месяц": r["f_month"],
+                    "День": r["f_day"],
+                    "Час": r["f_hour"],
+                    "Размер (КБ)": r["size_kb"],
+                    "Путь на диске": r["file_path"]
+                } for r in matched_files]
+                st.dataframe(tbl_files, use_container_width=True, hide_index=True)
+                csv_list = "Имя;Тип;Год;Месяц;День;Час;Размер_КБ;Путь\r\n" + "\r\n".join(
+                    f"{x['Имя файла / папки']};{x['Тип']};{x['Год']};{x['Месяц']};{x['День']};{x['Час']};{x['Размер (КБ)']};{x['Путь на диске']}" for x in tbl_files
+                )
+                st.download_button(
+                    "Скачать найденный список для Excel (.csv Windows-1251)",
+                    data=csv_list.encode("cp1251", errors="replace"),
+                    file_name="MX_Found_Files.csv",
+                    mime="text/csv"
+                )
+            if matched_docs:
+                st.markdown("**Дополнительные смысловые совпадения внутри текстов документов:**")
+                for d in matched_docs:
+                    st.markdown(f"<div class='mx-card'><b>{d['doc_name']}</b>: {d['subject']} — {d['predicate']} — {d['object']}<br><span style='font-size:12.5px; color:#5E5D59;'>«{d['source']}»</span></div>", unsafe_allow_html=True)
+
+    st.divider()
+    st.markdown("**Безопасная раскладка архива на диске по папкам (Год / Месяц / День / Час) без удаления оригиналов**")
+    sort_dir = st.text_input("Папка на диске для безопасной структуризации:", value=os.getcwd(), key="safe_sort_dir")
+    if st.button("Создать упорядоченную копию по датам (исходники не трогаем)", use_container_width=True):
+        res_s = mem.scan_local_directory(sort_dir.strip(), user_id=user_id, copy_sorted=True)
+        if res_s["copied"] == 0:
+            st.warning("В указанной папке на этом сервере файлов не найдено. При локальном запуске на вашем ПК копии будут созданы в соседней папке «MX_Архив_По_Датам» без удаления исходных файлов.")
+        else:
+            st.success(f"Готово! Безопасно скопировано в структуру Год/Месяц/День/Час: {res_s['copied']} файлов. Все оригиналы остались на месте без изменений.")
+
 with tab_pro:
     c_sp1, c_sp2 = st.columns(2)
+
     with c_sp1:
         branch_name = st.selectbox("Отдел / Филиал:", [
             "Общий контур (workspace_main)",
