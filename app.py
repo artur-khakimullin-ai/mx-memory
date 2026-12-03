@@ -63,7 +63,8 @@ st.markdown("""
 <div class="mx-card mx-head">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
     <h1 class="mx-title">MX-Memory • Умный поиск по документам, таблицам и дискам</h1>
-    <span class="mx-tag">ТОЧНЫЙ ОТВЕТ БЕЗ ГАЛЛЮЦИНАЦИЙ • CPU</span>
+        <span class="mx-tag">ФИПС № 2026600164 • ТОЧНЫЙ ОТВЕТ БЕЗ ГАЛЛЮЦИНАЦИЙ • CPU</span>
+
   </div>
   <div class="mx-sub">Находит нужный документ, дату договора, сумму, таблицу Excel, PDF, фото или видео среди неразобранных файлов.</div>
 </div>
@@ -118,8 +119,19 @@ with tab_user:
             st.success("Все ваши загруженные файлы и записи текущей сессии полностью удалены.")
             st.rerun()
 
-    if b_find.button("Найти", type="primary", use_container_width=True):
+    if "file_blobs" not in st.session_state:
+        st.session_state["file_blobs"] = {}
 
+    def _render_dl_btn(doc_or_path: str, label_name: str, key_suf: str):
+        blobs = st.session_state.get("file_blobs", {})
+        base_n = os.path.basename(doc_or_path)
+        if base_n in blobs:
+            st.download_button(f"Скачать найденный файл ({base_n})", data=blobs[base_n], file_name=base_n, key=f"dl_{key_suf}")
+        elif os.path.isfile(doc_or_path):
+            with open(doc_or_path, "rb") as fp_r:
+                st.download_button(f"Скачать найденный файл ({base_n})", data=fp_r.read(), file_name=base_n, key=f"dl_{key_suf}")
+
+    if b_find.button("Найти", type="primary", use_container_width=True):
         if not q_main.strip():
             st.info("Введите вопрос или ключевые слова из документа.")
         else:
@@ -130,7 +142,7 @@ with tab_user:
             else:
                 if doc_hits:
                     st.success(f"Найдено точных фактов в документах: {len(doc_hits)}")
-                    for h in doc_hits:
+                    for idx_d, h in enumerate(doc_hits):
                         cond_line = f" • Условие: <b>{h['condition_if']}</b>" if h.get("condition_if") else ""
                         exc_line = f" • Исключение: <b>{h['exception_unless']}</b>" if h.get("exception_unless") else ""
                         st.markdown(f"""
@@ -144,9 +156,10 @@ with tab_user:
                           <div style="font-size:12px; color:#5E5D59; margin-top:4px;">Тип: {h['modality']}{cond_line}{exc_line}</div>
                         </div>
                         """, unsafe_allow_html=True)
+                        _render_dl_btn(h["doc_name"], h["doc_name"], f"doc_{idx_d}_{h['id']}")
                 if file_hits:
                     st.info(f"Найдено файлов, папок и медиа по названию: {len(file_hits)}")
-                    for fh in file_hits:
+                    for idx_f, fh in enumerate(file_hits):
                         st.markdown(f"""
                         <div class="mx-card">
                           <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -156,6 +169,8 @@ with tab_user:
                           <div style="font-size:12.5px; color:#5E5D59; margin-top:4px;">Путь: <code>{fh['file_path']}</code></div>
                         </div>
                         """, unsafe_allow_html=True)
+                        _render_dl_btn(fh["file_path"], fh["file_name"], f"file_{idx_f}_{fh['file_name']}")
+
 
     st.divider()
     c_dev1, c_dev2 = st.columns(2)
