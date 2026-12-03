@@ -1,3 +1,4 @@
+import os
 import re
 import json
 import sqlite3
@@ -6,6 +7,10 @@ from functools import lru_cache
 from datetime import datetime
 from typing import Dict, List, Any
 import pymorphy3
+from docx import Document
+import openpyxl
+from pypdf import PdfReader
+
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -252,3 +257,124 @@ class MXMemory:
                 self.add(f"{parts[1]} {parts[2]} {parts[3]}.", user_id=user_id)
                 added_cnt += 1
         return added_cnt
+
+    def _ensure_file_table(self):
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS file_index (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                file_kind TEXT NOT NULL,
+                size_kb REAL DEFAULT 0,
+                updated_at TEXT
+            )
+        """)
+        self.conn.commit()
+
+    def register_media_or_folder(self, user_id: str, file_name: str, file_path: str, file_kind: str, size_kb: float = 0.0):
+        self._ensure_file_table()
+        now = datetime.utcnow().strftime("%d.%m.%Y %H:%M")
+        self.conn.execute(
+            "INSERT INTO file_index (user_id, file_name, file_path, file_kind, size_kb, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (user_id, file_name, file_path, file_kind, round(size_kb, 1), now)
+        )
+        self.conn.commit()
+
+    def scan_local_directory(self, root_dir: str, user_id: str = "default", max_files: int = 300) -> Dict[str, int]:
+        self._ensure_file_table()
+        stats = {"docs": 0, "media": 0, "folders": 0}
+        if not root_dir or not os.path.exists(root_dir):
+            return stats
+        total = 0
+        for cur_root, dirs, files in os.walk(root_dir):
+            for d in dirs:
+                if total >= max_files:
+                    break
+                self.register_media_or_folder(user_id, d, os.path.join(cur_root, d), "Папка", 0.0)
+                stats["folders"] += 1
+                total += 1
+            for fn in files:
+                if total >= max_files:
+                    break
+                full_p = os.path.join(cur_root, fn)
+                low = fn.lower()
+                sz = os.path.getsize(full_p) / 1024.0 if os.path.exists(full_p) else 0.0
+                if low.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")):
+                    self.register_media_or_folder(user_id, fn, full_p, "Фото", sz)
+                    stats["media"] += 1
+                elif low.endswith((".mp4", ".mov", ".avi", ".mkv", ".webm")):
+                    self.register_media_or_folder(user_id, fn, full_p, "Видео", sz)
+                    stats["media"] += 1
+                elif low.endswith((".docx", ".txt", ".xlsx", ".pdf", ".csv")):
+                    self.register_media_or_folder(user_id, fn, full_p, "Документ", sz)
+                    txt_ext = self.extract_any_text(full_p)
+                    if txt_ext.strip():
+                        self.add(txt_ext[:15000], user_id=user_id, doc_name=full_p)
+                    stats["docs"] += 1
+                total += 1
+        return stats
+
+    @staticmethod
+    def extract_any_text(file_path_or_buf, file_name: str = "") -> str:
+        name = (file_name or (file_path_or_buf if isinstance(file_path_or_buf, str) else getattr(file_path_or_buf, "name", ""))).lower()
+        try:
+            if name.endswith(".docx"):
+                doc = Document(file_path_or_buf)
+                parts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+                for tbl in doc.tables:
+                    for row in tbl.rows:
+                        parts.append(" — ".join(c.text.strip() for c in row.cells if c.text.strip()) + ".")
+                return "\n".join(parts)
+            if name.endswith(".xlsx"):
+                wb = openpyxl.load_workbook(file_path_or_buf, data_only=True, read_only=True)
+                lines = []
+                for sh in wb.sheetnames:
+                    ws = wb[sh]
+                    rows = list(ws.iter_rows(values_only=True))
+                    if not rows:
+                        continue
+                    headers = [str(h or "").strip() for h in rows[0]]
+                    for r_idx, row in enumerate(rows[1:250], 2):
+                        pairs = [f"{headers[i]}: {val}" for i, val in enumerate(row) if i < len(headers) and headers[i] and val is not None]
+                        if pairs:
+                            lines.append(f"Лист {sh}, строка {r_idx}: " + ", ".join(pairs) + ".")
+                return "\n".join(lines)
+            if name.endswith(".pdf"):
+                reader = PdfReader(file_path_or_buf)
+                pages = []
+                for p_i, page in enumerate(reader.pages[:60], 1):
+                    t = (page.extract_text() or "").strip()
+                    if t:
+                        pages.append(f"[Стр. {p_i}] {t}")
+                return "\n".join(pages)
+            if isinstance(file_path_or_buf, str):
+                with open(file_path_or_buf, "rb") as f:
+                    raw = f.read()
+            else:
+                raw = file_path_or_buf.read()
+            try:
+                return raw.decode("utf-8")
+            except Exception:
+                return raw.decode("cp1251", errors="ignore")
+        except Exception:
+            return ""
+
+    def search_files_and_media(self, query: str, user_id: str = "default", limit: int = 12) -> List[Dict[str, Any]]:
+        self._ensure_file_table()
+        q_tokens = [w.lower() for w in re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{2,}', query)]
+        if not q_tokens:
+            return []
+        rows = self.conn.execute(
+            "SELECT file_name, file_path, file_kind, size_kb, updated_at FROM file_index WHERE user_id=? ORDER BY id DESC",
+            (user_id,)
+        ).fetchall()
+        hits = []
+        for fn, fp, fk, sz, dt in rows:
+            hay = f"{fn} {fp} {fk}".lower()
+            sc = sum(1 for t in q_tokens if t in hay)
+            if sc > 0:
+                hits.append((sc, {"file_name": fn, "file_path": fp, "file_kind": fk, "size_kb": sz, "updated_at": dt}))
+        hits.sort(key=lambda x: x[0], reverse=True)
+        return [h[1] for h in hits[:limit]]
+
