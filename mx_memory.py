@@ -411,4 +411,11 @@ class MXMemory:
         hits.sort(key=lambda x: x[0], reverse=True)
         return [h[1] for h in hits[:limit]]
 
+    def clear_user_data(self, user_id: str):
+        self._ensure_file_table()
+        self.conn.execute("DELETE FROM quintuplets WHERE user_id=?", (user_id,))
+        self.conn.execute("DELETE FROM file_index WHERE user_id=?", (user_id,))
+        self.conn.commit()
+
+
 
