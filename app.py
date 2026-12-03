@@ -22,6 +22,8 @@ st.markdown("""
   textarea, input, select, [data-baseweb="input"] input, [data-baseweb="textarea"] textarea, [data-baseweb="select"] > div {
     background-color: #FFFFFF !important; color: #141413 !important; border: 1px solid #D5D2C8 !important; border-radius: 10px !important; -webkit-text-fill-color: #141413 !important; font-size: 14px !important;
   }
+  textarea::placeholder, input::placeholder { color: #9C6B58 !important; -webkit-text-fill-color: #9C6B58 !important; opacity: 1 !important; }
+
   [data-baseweb="base-input"] { background-color: #FFFFFF !important; }
   [data-testid="stFileUploaderDropzoneInstructions"] span, [data-testid="stFileUploaderDropzoneInstructions"] small, [data-testid="stFileUploaderDropzone"] svg { display: none !important; }
   [data-testid="stFileUploaderDropzoneInstructions"] > div::before { content: "Перетащите файлы сюда или нажмите кнопку ниже"; font-size: 13px; color: #5E5D59; display: block; margin-bottom: 4px; }
@@ -104,32 +106,18 @@ tab_user, tab_chrono, tab_pro = st.tabs([
 
 
 with tab_user:
-    if "user_q" not in st.session_state:
-        st.session_state["user_q"] = ""
-
-    st.markdown("**Примеры запросов (нажмите, чтобы подставить):**")
-    ex1, ex2, ex3, ex4 = st.columns(4)
-    if ex1.button("Дата и номер договора", use_container_width=True):
-        st.session_state["user_q"] = "дата номер договора"
-    if ex2.button("Сроки оплаты и отгрузки", use_container_width=True):
-        st.session_state["user_q"] = "срок оплаты отгрузка"
-    if ex3.button("Тарифы и сметы (Excel)", use_container_width=True):
-        st.session_state["user_q"] = "тариф смета сумма"
-    if ex4.button("Найти фото, видео или папку", use_container_width=True):
-        st.session_state["user_q"] = "отчёт фото видео"
-
-    q_main = st.text_input(
-        "Что нужно найти?",
-        value=st.session_state["user_q"],
-        placeholder="Например: дата договора поставки, акт сдачи-приёмки или папка с фото..."
+    q_main = st.text_area(
+        "Что нужно найти в документах, таблицах или на дисках?",
+        height=92,
+        placeholder="Примеры запросов: дата и номер договора, сроки оплаты и отгрузки, тарифы и сметы (Excel), найти фото, видео или папку..."
     )
     b_find, b_clr = st.columns([3, 1])
     with b_clr:
         if st.button("Очистить всё", use_container_width=True):
             mem.clear_user_data(user_id)
-            st.session_state["user_q"] = ""
             st.success("Все ваши загруженные файлы и записи текущей сессии полностью удалены.")
             st.rerun()
+
     if b_find.button("Найти", type="primary", use_container_width=True):
 
         if not q_main.strip():
