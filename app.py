@@ -195,8 +195,11 @@ with tab_user:
         if up_files and st.button("Добавить выбранные файлы в поиск", type="primary", use_container_width=True):
             c_docs, c_med = 0, 0
             for f in up_files:
+                raw_bytes = f.getvalue()
+                st.session_state["file_blobs"][f.name] = raw_bytes
                 low = f.name.lower()
-                sz = len(f.getvalue()) / 1024.0
+                sz = len(raw_bytes) / 1024.0
+
                 if low.endswith((".jpg", ".jpeg", ".png")):
                     mem.register_media_or_folder(user_id, f.name, f"Загружено с устройства/{f.name}", "Фото", sz)
                     c_med += 1
