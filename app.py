@@ -1,4 +1,5 @@
 import os
+import uuid
 import json
 import hashlib
 from datetime import datetime
@@ -48,7 +49,9 @@ def get_engine():
     return MXMemory("mx_memory_v4.db")
 
 mem = get_engine()
-user_id = st.session_state.get("mx_contour", "workspace_main")
+if "mx_contour" not in st.session_state:
+    st.session_state["mx_contour"] = f"private_{uuid.uuid4().hex[:10]}"
+user_id = st.session_state["mx_contour"]
 
 st.markdown("""
 <div class="mx-card mx-head">
@@ -116,7 +119,15 @@ with tab_user:
         value=st.session_state["user_q"],
         placeholder="Например: дата договора поставки, акт сдачи-приёмки или папка с фото..."
     )
-    if st.button("Найти", type="primary"):
+    b_find, b_clr = st.columns([3, 1])
+    with b_clr:
+        if st.button("Очистить всё", use_container_width=True):
+            mem.clear_user_data(user_id)
+            st.session_state["user_q"] = ""
+            st.success("Все ваши загруженные файлы и записи текущей сессии полностью удалены.")
+            st.rerun()
+    if b_find.button("Найти", type="primary", use_container_width=True):
+
         if not q_main.strip():
             st.info("Введите вопрос или ключевые слова из документа.")
         else:
@@ -279,7 +290,7 @@ with tab_pro:
             "Юридический департамент",
             "Руководство / Аудит"
         ])
-        st.session_state["mx_contour"] = branch_name
+        
         user_id = branch_name
     with c_sp2:
         access_role = st.selectbox("Уровень доступа:", [
