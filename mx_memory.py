@@ -293,7 +293,7 @@ class MXMemory:
         )
         self.conn.commit()
 
-    def scan_local_directory(self, root_dir: str, user_id: str = "default", copy_sorted: bool = False, max_files: int = 400) -> Dict[str, int]:
+    def scan_local_directory(self, root_dir: str, user_id: str = "default", copy_sorted: bool = False, max_files: int = 2000) -> Dict[str, int]:
         self._ensure_file_table()
         stats = {"docs": 0, "media": 0, "folders": 0, "copied": 0}
         if not root_dir or not os.path.exists(root_dir):
