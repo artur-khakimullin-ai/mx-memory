@@ -22,12 +22,13 @@ st.markdown("""
     background-color: #FFFFFF !important; color: #141413 !important; border: 1px solid #D5D2C8 !important; border-radius: 10px !important; -webkit-text-fill-color: #141413 !important; font-size: 14px !important;
   }
   [data-baseweb="base-input"] { background-color: #FFFFFF !important; }
-  [data-testid="stFileUploaderDropzoneInstructions"] div span { display: none !important; }
-  [data-testid="stFileUploaderDropzoneInstructions"] div::before { content: "Перетащите файлы сюда или нажмите кнопку выбора"; font-size: 13px; color: #5E5D59; }
-  [data-testid="stFileUploaderDropzoneInstructions"] small { display: none !important; }
+  [data-testid="stFileUploaderDropzoneInstructions"] span, [data-testid="stFileUploaderDropzoneInstructions"] small, [data-testid="stFileUploaderDropzone"] svg { display: none !important; }
+  [data-testid="stFileUploaderDropzoneInstructions"] > div::before { content: "Перетащите файлы сюда или нажмите кнопку ниже"; font-size: 13px; color: #5E5D59; display: block; margin-bottom: 4px; }
   [data-testid="stFileUploaderDropzone"] button { font-size: 0 !important; }
   [data-testid="stFileUploaderDropzone"] button::after { content: "Выбрать файлы"; font-size: 13px !important; font-weight: 600; color: #141413; }
   div[data-testid="stExpander"] summary { background-color: #FFFFFF !important; border: 1px solid #E5E2D9 !important; border-left: 4px solid #D97757 !important; border-radius: 10px !important; font-weight: 700 !important; font-size: 14px !important; }
+  div[data-testid="stExpander"] summary span[data-testid="stIconMaterial"], [data-testid="stIconMaterial"] { display: none !important; }
+
   button[data-baseweb="tab"] p { font-size: 14px !important; font-weight: 700 !important; }
   [data-testid="stMetricValue"] { font-size: 24px !important; font-weight: 800 !important; }
   footer, #MainMenu, [data-testid="stDecoration"] { visibility: hidden; height: 0; }
