@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import shutil
 import sqlite3
 import hashlib
 from functools import lru_cache
@@ -267,31 +268,46 @@ class MXMemory:
                 file_path TEXT NOT NULL,
                 file_kind TEXT NOT NULL,
                 size_kb REAL DEFAULT 0,
+                file_dt TEXT DEFAULT '',
+                f_year TEXT DEFAULT '',
+                f_month TEXT DEFAULT '',
+                f_day TEXT DEFAULT '',
+                f_hour TEXT DEFAULT '',
                 updated_at TEXT
             )
         """)
+        for col in ("file_dt", "f_year", "f_month", "f_day", "f_hour"):
+            try:
+                self.conn.execute(f"ALTER TABLE file_index ADD COLUMN {col} TEXT DEFAULT ''")
+            except Exception:
+                pass
         self.conn.commit()
 
-    def register_media_or_folder(self, user_id: str, file_name: str, file_path: str, file_kind: str, size_kb: float = 0.0):
+    def register_media_or_folder(self, user_id: str, file_name: str, file_path: str, file_kind: str, size_kb: float = 0.0, ts: float = 0.0):
         self._ensure_file_table()
-        now = datetime.utcnow().strftime("%d.%m.%Y %H:%M")
+        dt = datetime.fromtimestamp(ts) if ts > 0 else datetime.now()
+        now = datetime.now().strftime("%d.%m.%Y %H:%M")
         self.conn.execute(
-            "INSERT INTO file_index (user_id, file_name, file_path, file_kind, size_kb, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (user_id, file_name, file_path, file_kind, round(size_kb, 1), now)
+            "INSERT INTO file_index (user_id, file_name, file_path, file_kind, size_kb, file_dt, f_year, f_month, f_day, f_hour, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, file_name, file_path, file_kind, round(size_kb, 1), dt.strftime("%d.%m.%Y %H:%M"), dt.strftime("%Y"), dt.strftime("%m"), dt.strftime("%d"), dt.strftime("%H:00"), now)
         )
         self.conn.commit()
 
-    def scan_local_directory(self, root_dir: str, user_id: str = "default", max_files: int = 300) -> Dict[str, int]:
+    def scan_local_directory(self, root_dir: str, user_id: str = "default", copy_sorted: bool = False, max_files: int = 400) -> Dict[str, int]:
         self._ensure_file_table()
-        stats = {"docs": 0, "media": 0, "folders": 0}
+        stats = {"docs": 0, "media": 0, "folders": 0, "copied": 0}
         if not root_dir or not os.path.exists(root_dir):
             return stats
+        out_base = os.path.join(os.path.dirname(os.path.abspath(root_dir)), "MX_Архив_По_Датам")
         total = 0
         for cur_root, dirs, files in os.walk(root_dir):
+            if "MX_Архив_По_Датам" in cur_root:
+                continue
             for d in dirs:
                 if total >= max_files:
                     break
-                self.register_media_or_folder(user_id, d, os.path.join(cur_root, d), "Папка", 0.0)
+                dp = os.path.join(cur_root, d)
+                self.register_media_or_folder(user_id, d, dp, "Папка", 0.0, os.path.getmtime(dp) if os.path.exists(dp) else 0.0)
                 stats["folders"] += 1
                 total += 1
             for fn in files:
@@ -300,20 +316,31 @@ class MXMemory:
                 full_p = os.path.join(cur_root, fn)
                 low = fn.lower()
                 sz = os.path.getsize(full_p) / 1024.0 if os.path.exists(full_p) else 0.0
+                mtime = os.path.getmtime(full_p) if os.path.exists(full_p) else 0.0
+                kind = ""
                 if low.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")):
-                    self.register_media_or_folder(user_id, fn, full_p, "Фото", sz)
+                    kind = "Фото"
                     stats["media"] += 1
                 elif low.endswith((".mp4", ".mov", ".avi", ".mkv", ".webm")):
-                    self.register_media_or_folder(user_id, fn, full_p, "Видео", sz)
+                    kind = "Видео"
                     stats["media"] += 1
                 elif low.endswith((".docx", ".txt", ".xlsx", ".pdf", ".csv")):
-                    self.register_media_or_folder(user_id, fn, full_p, "Документ", sz)
+                    kind = "Документ"
                     txt_ext = self.extract_any_text(full_p)
                     if txt_ext.strip():
                         self.add(txt_ext[:15000], user_id=user_id, doc_name=full_p)
                     stats["docs"] += 1
+                if kind:
+                    self.register_media_or_folder(user_id, fn, full_p, kind, sz, mtime)
+                    if copy_sorted and os.path.exists(full_p):
+                        dt = datetime.fromtimestamp(mtime) if mtime > 0 else datetime.now()
+                        dest_dir = os.path.join(out_base, dt.strftime("%Y"), f"{dt.strftime('%m')}_месяц", dt.strftime("%d"), dt.strftime("%H-00"))
+                        os.makedirs(dest_dir, exist_ok=True)
+                        shutil.copy2(full_p, os.path.join(dest_dir, fn))
+                        stats["copied"] += 1
                 total += 1
         return stats
+
 
     @staticmethod
     def extract_any_text(file_path_or_buf, file_name: str = "") -> str:
@@ -360,21 +387,28 @@ class MXMemory:
         except Exception:
             return ""
 
-    def search_files_and_media(self, query: str, user_id: str = "default", limit: int = 12) -> List[Dict[str, Any]]:
+    def search_files_and_media(self, query: str = "", user_id: str = "default", year: str = "Все", month: str = "Все", day: str = "Все", hour: str = "Все", limit: int = 100) -> List[Dict[str, Any]]:
         self._ensure_file_table()
-        q_tokens = [w.lower() for w in re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{2,}', query)]
-        if not q_tokens:
-            return []
+        q_tokens = [w.lower() for w in re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{2,}', query or "")]
         rows = self.conn.execute(
-            "SELECT file_name, file_path, file_kind, size_kb, updated_at FROM file_index WHERE user_id=? ORDER BY id DESC",
+            "SELECT file_name, file_path, file_kind, size_kb, file_dt, f_year, f_month, f_day, f_hour FROM file_index WHERE user_id=? ORDER BY id DESC",
             (user_id,)
         ).fetchall()
         hits = []
-        for fn, fp, fk, sz, dt in rows:
-            hay = f"{fn} {fp} {fk}".lower()
-            sc = sum(1 for t in q_tokens if t in hay)
+        for fn, fp, fk, sz, fdt, fy, fm, fd, fh in rows:
+            if year != "Все" and fy != year:
+                continue
+            if month != "Все" and fm != month:
+                continue
+            if day != "Все" and fd != day:
+                continue
+            if hour != "Все" and fh != hour:
+                continue
+            hay = f"{fn} {fp} {fk} {fdt}".lower()
+            sc = sum(1 for t in q_tokens if t in hay) if q_tokens else 1
             if sc > 0:
-                hits.append((sc, {"file_name": fn, "file_path": fp, "file_kind": fk, "size_kb": sz, "updated_at": dt}))
+                hits.append((sc, {"file_name": fn, "file_path": fp, "file_kind": fk, "size_kb": sz, "file_dt": fdt, "f_year": fy, "f_month": fm, "f_day": fd, "f_hour": fh}))
         hits.sort(key=lambda x: x[0], reverse=True)
         return [h[1] for h in hits[:limit]]
+
 
