@@ -98,6 +98,25 @@ with st.expander("Зачем нужен MX-Memory • Подробная инс�
       </tbody>
     </table>
     """, unsafe_allow_html=True)
+    st.markdown("""
+    **Тарифы и условия использования (сейчас — бесплатный открытый тест до 1 февраля 2027 г.):**
+    <table class="mx-tbl">
+      <thead>
+        <tr>
+          <th style="width:28%;">Тариф и категория</th>
+          <th style="width:24%;">Стоимость с 01.02.2027</th>
+          <th style="width:48%;">Включённые возможности</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><b>Базовый (Физлица)</b></td><td><b>0 ₽ (Бесплатно)</b></td><td>Пробный период 14 дней на полный доступ, далее бесплатно до 20 документов, фото и видео в одной сессии.</td></tr>
+        <tr><td><b>Личный / Домашний (Физлица и самозанятые)</b></td><td><b>490 ₽ / мес</b><br>(или 3 900 ₽ / год)</td><td>Безлимитный поиск по дискам ПК и ноутбука, хронология Год / Месяц / День / Час без удаления оригиналов, скачивание в 1 клик.</td></tr>
+        <tr><td><b>Офис / Малый бизнес (ИП и ООО до 10 мест)</b></td><td><b>2 900 ₽ / мес</b><br>(или 29 000 ₽ / год)</td><td>Полный поиск + вкладка для специалистов: обмен с 1С (Windows-1251), аудит противоречий в договорах и сметах, печать протоколов с кодом ЭЦП.</td></tr>
+        <tr><td><b>Корпоративный On-Premise (Юрлица / Сервер)</b></td><td><b>от 140 000 ₽</b><br>(разовая лицензия)</td><td>Автономная установка в закрытый контур предприятия без интернета и GPU, до 2 000+ файлов за проход, REST API / MCP-мост к GigaChat / YandexGPT и 1С.</td></tr>
+      </tbody>
+    </table>
+    """, unsafe_allow_html=True)
+
 
 tab_user, tab_chrono, tab_pro = st.tabs([
     "Поиск по файлам и дискам",
@@ -221,7 +240,19 @@ with tab_user:
                         mem.add(txt_ext, user_id=user_id, doc_name=f.name)
                     c_docs += 1
             st.success(f"Готово! Добавлено в базу поиска: документов — {c_docs}, медиафайлов — {c_med}.")
+
+        with st.expander("Или вставьте скопированный текст / переписку вручную", expanded=False):
+            manual_title = st.text_input("Название заметки или документа:", value="Скопированный_текст.txt")
+            manual_body = st.text_area("Вставьте скопированный текст договора, письма или таблицы:", height=110, placeholder="Вставьте сюда скопированный фрагмент текста для мгновенного поиска...")
+            if st.button("Добавить текст в поиск", use_container_width=True) and manual_body.strip():
+                t_name = manual_title.strip() or "Скопированный_текст.txt"
+                st.session_state["file_blobs"][t_name] = manual_body.encode("utf-8")
+                mem.register_media_or_folder(user_id, t_name, f"Ручной ввод/{t_name}", "Документ", len(manual_body.encode("utf-8")) / 1024.0)
+                added_nodes = mem.add(manual_body, user_id=user_id, doc_name=t_name)
+                st.success(f"Текст «{t_name}» добавлен в поиск (выделено смысловых фактов: {len(added_nodes)}).")
+
 with tab_chrono:
+
     st.markdown("""
     <div class="mx-card">
       <b>Хронологическая систематизация архивов и поиск по расплывчатым запросам</b>
