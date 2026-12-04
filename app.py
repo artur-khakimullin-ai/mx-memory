@@ -115,9 +115,17 @@ with tab_user:
     b_find, b_clr = st.columns([3, 1])
     with b_clr:
         if st.button("Очистить всё", use_container_width=True):
-            mem.clear_user_data(user_id)
+            if hasattr(mem, "clear_user_data"):
+                mem.clear_user_data(user_id)
+            else:
+                st.cache_resource.clear()
+                mem.conn.execute("DELETE FROM quintuplets WHERE user_id=?", (user_id,))
+                mem.conn.commit()
+            st.session_state["file_blobs"] = {}
+            st.session_state["mx_contour"] = f"private_{uuid.uuid4().hex[:10]}"
             st.success("Все ваши загруженные файлы и записи текущей сессии полностью удалены.")
             st.rerun()
+
 
     if "file_blobs" not in st.session_state:
         st.session_state["file_blobs"] = {}
