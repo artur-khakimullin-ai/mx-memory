@@ -1,5 +1,6 @@
 streamlit
 pymorphy3
+pymorphy3-dicts-ru
 python-docx
 scikit-learn
 fastapi
