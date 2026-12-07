@@ -2,9 +2,7 @@ import uuid
 import urllib3
 import requests
 from typing import List, Dict, Any
-
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-
 def _build_strict_context(hits: List[Dict[str, Any]]) -> str:
     lines = []
     for i, h in enumerate(hits, 1):
@@ -12,7 +10,6 @@ def _build_strict_context(hits: List[Dict[str, Any]]) -> str:
         exc = f" | Исключение: {h['exception_unless']}" if h.get("exception_unless") else ""
         lines.append(f"[{i}] Документ «{h.get('doc_name', 'Регламент')}» ({h['modality']}): {h['source']}{cond}{exc}")
     return "\n".join(lines)
-
 def ask_russian_llm(provider: str, question: str, hits: List[Dict[str, Any]], api_key: str = "", folder_id: str = "") -> str:
     if not hits:
         return "В базе знаний MX-Memory по данному запросу не найдено проверенных норм. Ответ без опоры на документы заблокирован."
@@ -22,11 +19,9 @@ def ask_russian_llm(provider: str, question: str, hits: List[Dict[str, Any]], ap
         "Обязательно указывай название документа и все условия/исключения. Запрещено додумывать информацию."
     )
     user_msg = f"Проверенные факты из базы:\n{ctx}\n\nВопрос сотрудника: {question}"
-
     if provider == "Локальный синтез MXPro (без ключа API)" or not api_key.strip():
         summary = "\n".join(f"• {h['subject']} — {h['predicate']} — {h['object']} (Источник: «{h.get('doc_name', 'Регламент')}»)" for h in hits[:5])
         return f"Сводный ответ по проверенным нормам контура:\n{summary}"
-
     try:
         if provider == "GigaChat (Сбер API)":
             auth_r = requests.post(
@@ -42,7 +37,6 @@ def ask_russian_llm(provider: str, question: str, hits: List[Dict[str, Any]], ap
                 verify=False, timeout=20
             )
             return chat_r.json()["choices"][0]["message"]["content"]
-
         if provider == "YandexGPT (Yandex Cloud)":
             y_r = requests.post(
                 "https://yandex.net",
