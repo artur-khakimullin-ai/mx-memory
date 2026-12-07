@@ -209,7 +209,9 @@ with tab_user:
             if sum(st_scan.values()) == 0:
                 st.warning("Папка недоступна из облака или пуста. Для локального диска используйте загрузку файлов справа либо локальный запуск на ПК.")
             else:
-                st.success(f"Проиндексировано: документов — {st_scan['docs']}, фото/видео — {st_scan['media']}, папок — {st_scan['folders']}.")
+                skip_note = f", пропущено неизменённых дублей — {st_scan.get('skipped', 0)}" if st_scan.get("skipped", 0) > 0 else ""
+                st.success(f"Проиндексировано: документов — {st_scan['docs']}, фото/видео — {st_scan['media']}, папок — {st_scan['folders']}{skip_note}.")
+
 
     with c_dev2:
         st.markdown("**2. Загрузить файлы с устройства (Word, Excel, PDF, фото, видео)**")
@@ -414,7 +416,10 @@ with tab_pro:
             st.markdown(f"<div class='mx-card mx-head'><b>Ответ ({ru_prov}):</b><div style='margin-top:6px; font-size:13.5px;'>{ans}</div></div>", unsafe_allow_html=True)
 
     with st.expander("4. Чат отделов и филиалов (разграничение доступа)", expanded=False):
-        is_adm = access_role.startswith("Руководитель")
+        is_adm = access_role.startswith("Руководитель") and auth_code.strip() == os.environ.get("MX_ADMIN_CODE", "AUTH-2026-8491")
+        if access_role.startswith("Руководитель") and not is_adm:
+            st.warning("Для активации прав руководителя укажите верный код уполномоченного лица в блоке № 2 выше.")
+
         for m in mem.get_chat_msgs(branch=user_id, is_admin=is_adm)[-8:]:
             st.markdown(f"<div style='background:#FFF; border:1px solid #E5E2D9; border-left:3px solid #D97757; border-radius:8px; padding:8px 12px; margin-bottom:6px; font-size:13px;'><b>{m['author']}</b> ({m['branch']} • {m['created_at']}): {m['message']}</div>", unsafe_allow_html=True)
         ch_in1, ch_in2 = st.columns([4, 1])
