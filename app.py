@@ -8,28 +8,15 @@ from mx_memory import MXMemory
 from ru_llm_bridge import ask_russian_llm
 
 st.set_page_config(page_title="MX-Memory • Интеллектуальный поиск по документам, таблицам и дискам", layout="wide")
-st.markdown("""
-<link rel="canonical" href="https://mx-memory.ru" />
+_APP_URL = "https://mx-memory.streamlit.app/"
+st.markdown(f"""
+<link rel="canonical" href="{_APP_URL}" />
 <meta name="description" content="MX-Memory — российский детерминированный поисковый движок и система аудита документов, таблиц Excel, PDF, фото и видео на офисном CPU без GPU (ФИПС № 2026600164)." />
 <meta name="keywords" content="MX-Memory, поиск по документам, аудит договоров, систематизация архивов, поиск по дискам, 1С, ФИПС 2026600164" />
 <meta name="robots" content="index, follow" />
-<script type="application/ld+json">
-{
-  "@context": "https://schema.org",
-  "@type": "SoftwareApplication",
-  "name": "MX-Memory (MXPro 5.0)",
-  "operatingSystem": "Windows, Linux, macOS, Web",
-  "applicationCategory": "BusinessApplication",
-  "url": "https://mx-memory.ru",
-  "description": "Детерминированный смысловой поисковик по документам, договорам, таблицам и медиаархивам с автоматическим выявлением противоречий и раскладкой по датам на обычном офисном CPU.",
-  "offers": {
-    "@type": "Offer",
-    "price": "0",
-    "priceCurrency": "RUB"
-  }
-}
-</script>
+<script type="application/ld+json">{{"@context":"https://schema.org","@type":"SoftwareApplication","name":"MX-Memory (MXPro 5.0)","operatingSystem":"Windows, Linux, macOS, Web","applicationCategory":"BusinessApplication","url":"{_APP_URL}","description":"Детерминированный смысловой поисковик по документам, договорам, таблицам и медиаархивам на офисном CPU без GPU (ФИПС № 2026600164).","offers":{{"@type":"Offer","price":"0","priceCurrency":"RUB"}}}}</script>
 <style>
+
 
   :root { --background-color: #FAF9F5 !important; --secondary-background-color: #FFFFFF !important; --text-color: #141413 !important; }
   html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
