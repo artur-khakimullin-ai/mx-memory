@@ -78,11 +78,16 @@ class MXMemory:
                 reg_year INTEGER DEFAULT 0, company_age INTEGER DEFAULT -1,
                 region_code TEXT DEFAULT '', region_name TEXT DEFAULT '',
                 contractor TEXT DEFAULT '', signer TEXT DEFAULT '',
-                work_location TEXT DEFAULT '', file_sha256 TEXT DEFAULT '',
-                updated_at TEXT
+                work_location TEXT DEFAULT '', deal_amount REAL DEFAULT 0.0,
+                file_sha256 TEXT DEFAULT '', updated_at TEXT
             )
         """)
+        try:
+            self.conn.execute("ALTER TABLE contract_passports ADD COLUMN deal_amount REAL DEFAULT 0.0")
+        except Exception:
+            pass
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_cp_user ON contract_passports (user_id, contract_year)")
+
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS corp_chat (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, branch TEXT NOT NULL,
@@ -151,19 +156,39 @@ class MXMemory:
                 reg_year = int(ym.group(1))
         inn_m = re.search(r'ИНН\s*[:№]?\s*(\d{2})\d{8,10}', full_text)
         reg_code = inn_m.group(1) if inn_m else ""
-        org_m = re.search(r'((?:ООО|АО|ПАО|ЗАО|ИП|ФГУП|МУП)\s*[«"][^»"]{2,50}[»"])', head)
-        contractor = org_m.group(1) if org_m else ""
-        sign_m = re.search(r'(?:подписал|директор|руководитель|от\s+имени)[^А-ЯЁ\n]{0,35}([А-ЯЁ][а-яё]+\s+[А-ЯЁ]\.[А-ЯЁ]\.|[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+)', tail, re.I)
-        signer = sign_m.group(1) if sign_m else ""
+        orgs = re.findall(r'((?:ООО|АО|ПАО|ЗАО|ИП|ФГУП|МУП)\s*[«"][^»"]{2,50}[»"])', head)
+        contractor = ", ".join(dict.fromkeys(orgs[:2])) if orgs else ""
+        signers_raw = re.findall(
+            r'(?:подписал|директор|руководитель|представитель|от\s+имени|заказчик|подрядчик|заемщик|кредитор)[^А-ЯЁ\n]{0,35}([А-ЯЁ][а-яё]+\s+[А-ЯЁ]\.[А-ЯЁ]\.|[А-ЯЁ]\.[А-ЯЁ]\.\s*[А-ЯЁ][а-яё]+|[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+)',
+            head + "\n" + tail, re.I
+        )
+        signer = ", ".join(dict.fromkeys(s.strip() for s in signers_raw[:4])) if signers_raw else ""
+        deal_amount = 0.0
+        for amt_m in re.finditer(r'(?:сумма|стоимость|цена|размер\s+кредита|лимит)[^0-9]{0,35}(\d[\d\s]{0,18}(?:[.,]\d+)?)\s*(млрд|млн|тыс)?\.?\s*(?:руб|р\b|₽)', full_text, re.I):
+            num_s = re.sub(r'\s+', '', amt_m.group(1)).replace(',', '.')
+            try:
+                val = float(num_s)
+                unit = (amt_m.group(2) or "").lower()
+                if unit == "млрд":
+                    val *= 1_000_000_000
+                elif unit == "млн":
+                    val *= 1_000_000
+                elif unit == "тыс":
+                    val *= 1_000
+                if val > deal_amount:
+                    deal_amount = val
+            except ValueError:
+                pass
         age = (contract_year - reg_year) if (contract_year > 0 and reg_year > 0 and contract_year >= reg_year) else -1
         f_hash = self._sha256(full_text[:4000] + doc_name)
         self.conn.execute("DELETE FROM contract_passports WHERE user_id=? AND doc_name=?", (user_id, doc_name))
         self.conn.execute(
             """INSERT INTO contract_passports
-               (user_id, doc_name, contract_year, reg_year, company_age, region_code, region_name, contractor, signer, work_location, file_sha256, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (user_id, doc_name, contract_year, reg_year, age, reg_code, doc_type, contractor, signer, signing_place, f_hash, datetime.now(timezone.utc).isoformat())
+               (user_id, doc_name, contract_year, reg_year, company_age, region_code, region_name, contractor, signer, work_location, deal_amount, file_sha256, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, doc_name, contract_year, reg_year, age, reg_code, doc_type, contractor, signer, signing_place, deal_amount, f_hash, datetime.now(timezone.utc).isoformat())
         )
+
 
     def _compile_quintuplet(self, sentence: str) -> Dict[str, Any]:
         cond_m = re.search(r'(?:если|при условии, что|в случае, если|в случае|вследствие|при нарушении|за просрочку|при неисполнении)\s+([^,.;]+)', sentence, re.I)
@@ -260,9 +285,9 @@ class MXMemory:
         if not rows or not full_q:
             return []
         passports = {
-            p[0]: {"year": p[1], "reg": p[2], "age": p[3], "reg_code": p[4], "doc_type": p[5], "contractor": p[6], "signer": p[7], "place": p[8]}
+            p[0]: {"year": p[1], "reg": p[2], "age": p[3], "reg_code": p[4], "doc_type": p[5], "contractor": p[6], "signer": p[7], "place": p[8], "amount": p[9] or 0.0}
             for p in self.conn.execute(
-                "SELECT doc_name, contract_year, reg_year, company_age, region_code, region_name, contractor, signer, work_location FROM contract_passports WHERE user_id=?",
+                "SELECT doc_name, contract_year, reg_year, company_age, region_code, region_name, contractor, signer, work_location, deal_amount FROM contract_passports WHERE user_id=?",
                 (user_id,)
             ).fetchall()
         }
@@ -271,6 +296,22 @@ class MXMemory:
         yr_m = re.search(r'\b(20\d{2})\s*год', full_q, re.I)
         req_year = int(yr_m.group(1)) if yr_m else 0
         excl_local = bool(re.search(r'кроме\s+местн', full_q, re.I))
+        min_amt, max_amt = -1.0, -1.0
+        amt_q = re.search(r'(дороже|свыше|более|от|дешевле|менее|до)\s+(\d+(?:[.,]\d+)?)\s*(млрд|млн|тыс)?\s*(?:руб|р\b|₽)', full_q, re.I)
+        if amt_q:
+            q_val = float(amt_q.group(2).replace(',', '.'))
+            q_unit = (amt_q.group(3) or "").lower()
+            if q_unit == "млрд":
+                q_val *= 1_000_000_000
+            elif q_unit == "млн":
+                q_val *= 1_000_000
+            elif q_unit == "тыс":
+                q_val *= 1_000
+            if amt_q.group(1).lower() in ("дороже", "свыше", "более", "от"):
+                min_amt = q_val
+            else:
+                max_amt = q_val
+
         q_words = re.findall(r'[А-ЯЁа-яёA-Za-z0-9-]{3,}', full_q.lower())
         q_lemmas = {_parse_word(w)[0] for w in q_words} | set(q_words)
         for base_w, syns in self._LEGAL_SYNONYMS.items():
@@ -315,6 +356,10 @@ class MXMemory:
                 continue
             if min_age >= 0 and (p_inf.get("age", -1) < min_age):
                 continue
+            if min_amt >= 0 and (p_inf.get("amount", 0.0) < min_amt):
+                continue
+            if max_amt >= 0 and (p_inf.get("amount", 0.0) <= 0 or p_inf.get("amount", 0.0) > max_amt):
+                continue
             if excl_local and p_inf.get("reg_code"):
                 q_low = full_q.lower()
                 is_local_firm = any(
@@ -323,7 +368,6 @@ class MXMemory:
                 )
                 if is_local_firm:
                     continue
-
             hl = set(docs_norm[idx].split())
             if req_tokens and not all(rt in hl or rt in r[8].lower() for rt in req_tokens):
                 continue
@@ -332,7 +376,9 @@ class MXMemory:
             if lex_score > 0 or vec_scores[idx] >= 0.14:
                 meta_tag = ""
                 if p_inf:
-                    parts_m = [x for x in [p_inf.get("doc_type"), f"г. {p_inf['place']}" if p_inf.get("place") else "", f"{p_inf['year']} г." if p_inf.get("year") else "", p_inf.get("contractor"), f"Подписант: {p_inf['signer']}" if p_inf.get("signer") else "", f"Возраст фирмы: {p_inf['age']} лет" if p_inf.get("age", -1) >= 0 else ""] if x]
+                    amt_lbl = f"Сумма: {p_inf['amount']:,.0f} руб.".replace(",", " ") if p_inf.get("amount", 0.0) > 0 else ""
+                    parts_m = [x for x in [p_inf.get("doc_type"), f"г. {p_inf['place']}" if p_inf.get("place") else "", f"{p_inf['year']} г." if p_inf.get("year") else "", p_inf.get("contractor"), f"Подписанты: {p_inf['signer']}" if p_inf.get("signer") else "", f"Возраст фирмы: {p_inf['age']} лет" if p_inf.get("age", -1) >= 0 else "", amt_lbl] if x]
+
                     if parts_m:
                         meta_tag = " [" + " • ".join(parts_m) + "]"
                 scored.append((total_score, {
