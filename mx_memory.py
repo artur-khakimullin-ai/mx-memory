@@ -5,7 +5,7 @@ import shutil
 import sqlite3
 import hashlib
 from functools import lru_cache
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Any
 import pymorphy3
 from docx import Document
@@ -98,10 +98,28 @@ class MXMemory:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
     _LEGAL_SYNONYMS = {
-        "последствия": {"штраф", "неустойка", "пеня", "убыток", "расторжение", "ответственность", "взыскание"},
-        "срыв": {"просрочка", "нарушение", "неисполнение", "задержка", "непоставка"},
-        "пуско-наладочные": {"пнр", "монтаж", "наладка", "ввод", "эксплуатация"},
-        "подписал": {"подпись", "директор", "руководитель", "представитель", "лицо", "уполномоченный"}
+        "последствия": {"штраф", "неустойка", "пеня", "убыток", "расторжение", "ответственность", "взыскание", "санкция", "претензия"},
+        "срыв": {"просрочка", "нарушение", "неисполнение", "задержка", "непоставка", "недопоставка", "уклонение"},
+        "исключение": {"кроме", "изъятие", "оговорка", "не распространяется", "особый порядок"},
+        "пуско-наладочные": {"пнр", "монтаж", "наладка", "ввод", "эксплуатация", "шефмонтаж", "испытания"},
+        "подписал": {"подпись", "директор", "руководитель", "представитель", "лицо", "уполномоченный", "доверенность"},
+        "кипиа": {"автоматика", "датчик", "прибор", "асутп", "телемеханика", "метрология"},
+        "смр": {"строительство", "монтаж", "подряд", "реконструкция", "капремонт"},
+        "мтр": {"тмц", "материал", "оборудование", "комплектующие", "поставка", "номенклатура"},
+        "упд": {"накладная", "счет-фактура", "ттн", "акт", "приемка", "кс-2", "кс-3"},
+        "гсм": {"топливо", "дизель", "бензин", "нефтепродукт", "масло"},
+        "нпз": {"нефтепереработка", "укпг", "дкс", "скважина", "месторождение", "трубопровод"},
+        "нпа": {"постановление", "приказ", "распоряжение", "регламент", "фз", "закон", "норматив"},
+        "тз": {"задание", "спецификация", "кп", "предложение", "требование", "гост", "ту"},
+        "грбс": {"министерство", "ведомство", "департамент", "комитет", "управление", "администрация"}
+    }
+
+    _CITY_REGION_CODES = {
+        "уфа": {"02", "102"}, "башкортостан": {"02", "102"},
+        "уренгой": {"89"}, "салехард": {"89"}, "ноябрьск": {"89"}, "янао": {"89"},
+        "сургут": {"86"}, "нижневартовск": {"86"}, "хмао": {"86"},
+        "москва": {"77", "97", "99", "50"}, "санкт-петербург": {"78", "98"},
+        "казань": {"16", "116"}, "екатеринбург": {"66", "96"}, "тюмень": {"72"}, "челябинск": {"74", "174"}
     }
     def _extract_doc_passport(self, full_text: str, doc_name: str, user_id: str):
         head = full_text[:3500]
@@ -119,8 +137,12 @@ class MXMemory:
                 break
         place_m = re.search(r'(?:г\.|город|р\.п\.|пгт\.|с\.|пос\.|место\s+заключения[:\s]+)\s*([А-ЯЁ][А-ЯЁа-яё-]{2,28})', head)
         signing_place = place_m.group(1).strip(" .,;") if place_m else ""
-        years = [int(y) for y in re.findall(r'\b(20\d{2})\b', head)]
-        contract_year = years[0] if years else 0
+        date_m = re.search(r'(?:от\s+[«"]?\d{1,2}[»"]?\s+[а-яё]+\s+|от\s+\d{2}\.\d{2}\.|заключен\w*[^0-9]{0,20})(20\d{2})\b', head, re.I)
+        if date_m:
+            contract_year = int(date_m.group(1))
+        else:
+            years = [int(y) for y in re.findall(r'\b(20\d{2})\b', head[:1200])]
+            contract_year = years[0] if years else 0
         reg_m = re.search(r'(?:зарегистрирован\w*|дата\s+регистрации|огрн\s+от|создан\w*)[^\d]{0,25}(\d{2}\.\d{2}\.(19\d{2}|20\d{2})|\b(19\d{2}|20\d{2})\b)', full_text, re.I)
         reg_year = 0
         if reg_m:
@@ -140,8 +162,9 @@ class MXMemory:
             """INSERT INTO contract_passports
                (user_id, doc_name, contract_year, reg_year, company_age, region_code, region_name, contractor, signer, work_location, file_sha256, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (user_id, doc_name, contract_year, reg_year, age, reg_code, doc_type, contractor, signer, signing_place, f_hash, datetime.utcnow().isoformat())
+            (user_id, doc_name, contract_year, reg_year, age, reg_code, doc_type, contractor, signer, signing_place, f_hash, datetime.now(timezone.utc).isoformat())
         )
+
     def _compile_quintuplet(self, sentence: str) -> Dict[str, Any]:
         cond_m = re.search(r'(?:если|при условии, что|в случае, если|в случае|вследствие|при нарушении|за просрочку|при неисполнении)\s+([^,.;]+)', sentence, re.I)
         exc_m = re.search(r'(?:за исключением|кроме|не распространяется на|если иное не)\s+([^,.;]+)', sentence, re.I)
@@ -292,8 +315,15 @@ class MXMemory:
                 continue
             if min_age >= 0 and (p_inf.get("age", -1) < min_age):
                 continue
-            if excl_local and p_inf.get("place") and p_inf["place"].lower() in full_q.lower() and p_inf.get("reg_code") in ("89", "02"):
-                continue
+            if excl_local and p_inf.get("reg_code"):
+                q_low = full_q.lower()
+                is_local_firm = any(
+                    city_key in q_low and p_inf["reg_code"] in codes
+                    for city_key, codes in self._CITY_REGION_CODES.items()
+                )
+                if is_local_firm:
+                    continue
+
             hl = set(docs_norm[idx].split())
             if req_tokens and not all(rt in hl or rt in r[8].lower() for rt in req_tokens):
                 continue
@@ -381,21 +411,27 @@ class MXMemory:
                 pass
         self.conn.commit()
 
-    def register_media_or_folder(self, user_id: str, file_name: str, file_path: str, file_kind: str, size_kb: float = 0.0, ts: float = 0.0):
+    def register_media_or_folder(self, user_id: str, file_name: str, file_path: str, file_kind: str, size_kb: float = 0.0, ts: float = 0.0, auto_commit: bool = True):
         self._ensure_file_table()
         dt = datetime.fromtimestamp(ts) if ts > 0 else datetime.now()
         now = datetime.now().strftime("%d.%m.%Y %H:%M")
+        self.conn.execute("DELETE FROM file_index WHERE user_id=? AND file_path=?", (user_id, file_path))
         self.conn.execute(
             "INSERT INTO file_index (user_id, file_name, file_path, file_kind, size_kb, file_dt, f_year, f_month, f_day, f_hour, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (user_id, file_name, file_path, file_kind, round(size_kb, 1), dt.strftime("%d.%m.%Y %H:%M"), dt.strftime("%Y"), dt.strftime("%m"), dt.strftime("%d"), dt.strftime("%H:00"), now)
         )
-        self.conn.commit()
-
-    def scan_local_directory(self, root_dir: str, user_id: str = "default", copy_sorted: bool = False, max_files: int = 2000) -> Dict[str, int]:
+        if auto_commit:
+            self.conn.commit()
+    def scan_local_directory(self, root_dir: str, user_id: str = "default", copy_sorted: bool = False, max_files: int = 5000) -> Dict[str, int]:
         self._ensure_file_table()
-        stats = {"docs": 0, "media": 0, "folders": 0, "copied": 0}
+        stats = {"docs": 0, "media": 0, "folders": 0, "copied": 0, "skipped": 0}
         if not root_dir or not os.path.exists(root_dir):
             return stats
+        indexed_docs = {
+            r[0]: r[1] for r in self.conn.execute(
+                "SELECT doc_name, file_sha256 FROM contract_passports WHERE user_id=?", (user_id,)
+            ).fetchall()
+        }
         out_base = os.path.join(os.path.dirname(os.path.abspath(root_dir)), "MX_Архив_По_Датам")
         total = 0
         for cur_root, dirs, files in os.walk(root_dir):
@@ -405,7 +441,7 @@ class MXMemory:
                 if total >= max_files:
                     break
                 dp = os.path.join(cur_root, d)
-                self.register_media_or_folder(user_id, d, dp, "Папка", 0.0, os.path.getmtime(dp) if os.path.exists(dp) else 0.0)
+                self.register_media_or_folder(user_id, d, dp, "Папка", 0.0, os.path.getmtime(dp) if os.path.exists(dp) else 0.0, auto_commit=False)
                 stats["folders"] += 1
                 total += 1
             for fn in files:
@@ -426,11 +462,14 @@ class MXMemory:
                     kind = "Документ"
                     txt_ext = self.extract_any_text(full_p)
                     if txt_ext.strip():
-                        self.add(txt_ext[:250000], user_id=user_id, doc_name=full_p)
-                    stats["docs"] += 1
-
+                        cur_hash = self._sha256(txt_ext[:4000] + full_p)
+                        if indexed_docs.get(full_p) == cur_hash:
+                            stats["skipped"] += 1
+                        else:
+                            self.add(txt_ext[:500000], user_id=user_id, doc_name=full_p)
+                            stats["docs"] += 1
                 if kind:
-                    self.register_media_or_folder(user_id, fn, full_p, kind, sz, mtime)
+                    self.register_media_or_folder(user_id, fn, full_p, kind, sz, mtime, auto_commit=False)
                     if copy_sorted and os.path.exists(full_p):
                         dt = datetime.fromtimestamp(mtime) if mtime > 0 else datetime.now()
                         dest_dir = os.path.join(out_base, dt.strftime("%Y"), f"{dt.strftime('%m')}_месяц", dt.strftime("%d"), dt.strftime("%H-00"))
@@ -438,9 +477,8 @@ class MXMemory:
                         shutil.copy2(full_p, os.path.join(dest_dir, fn))
                         stats["copied"] += 1
                 total += 1
+        self.conn.commit()
         return stats
-
-
     @staticmethod
     def extract_any_text(file_path_or_buf, file_name: str = "") -> str:
         name = (file_name or (file_path_or_buf if isinstance(file_path_or_buf, str) else getattr(file_path_or_buf, "name", ""))).lower()
@@ -461,7 +499,7 @@ class MXMemory:
                     if not rows:
                         continue
                     headers = [str(h or "").strip() for h in rows[0]]
-                    for r_idx, row in enumerate(rows[1:250], 2):
+                    for r_idx, row in enumerate(rows[1:2500], 2):
                         pairs = [f"{headers[i]}: {val}" for i, val in enumerate(row) if i < len(headers) and headers[i] and val is not None]
                         if pairs:
                             lines.append(f"Лист {sh}, строка {r_idx}: " + ", ".join(pairs) + ".")
@@ -469,7 +507,7 @@ class MXMemory:
             if name.endswith(".pdf"):
                 reader = PdfReader(file_path_or_buf)
                 pages = []
-                for p_i, page in enumerate(reader.pages[:60], 1):
+                for p_i, page in enumerate(reader.pages[:300], 1):
                     t = (page.extract_text() or "").strip()
                     if t:
                         pages.append(f"[Стр. {p_i}] {t}")
@@ -485,7 +523,6 @@ class MXMemory:
                 return raw.decode("cp1251", errors="ignore")
         except Exception:
             return ""
-
     def search_files_and_media(self, query: str = "", user_id: str = "default", year: str = "Все", month: str = "Все", day: str = "Все", hour: str = "Все", limit: int = 100) -> List[Dict[str, Any]]:
         self._ensure_file_table()
         q_tokens = [w.lower() for w in re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{2,}', query or "")]
@@ -509,12 +546,14 @@ class MXMemory:
                 hits.append((sc, {"file_name": fn, "file_path": fp, "file_kind": fk, "size_kb": sz, "file_dt": fdt, "f_year": fy, "f_month": fm, "f_day": fd, "f_hour": fh}))
         hits.sort(key=lambda x: x[0], reverse=True)
         return [h[1] for h in hits[:limit]]
-
     def clear_user_data(self, user_id: str):
         self._ensure_file_table()
         self.conn.execute("DELETE FROM quintuplets WHERE user_id=?", (user_id,))
+        self.conn.execute("DELETE FROM contract_passports WHERE user_id=?", (user_id,))
         self.conn.execute("DELETE FROM file_index WHERE user_id=?", (user_id,))
+        self._vec_cache.pop(user_id, None)
         self.conn.commit()
+
 
 
 
