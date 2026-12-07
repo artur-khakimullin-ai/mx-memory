@@ -71,7 +71,18 @@ class MXMemory:
         except Exception:
             pass
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_mx_active ON quintuplets (user_id, status, subject_lemma, predicate_lemma)")
-
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS contract_passports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL,
+                doc_name TEXT NOT NULL, contract_year INTEGER DEFAULT 0,
+                reg_year INTEGER DEFAULT 0, company_age INTEGER DEFAULT -1,
+                region_code TEXT DEFAULT '', region_name TEXT DEFAULT '',
+                contractor TEXT DEFAULT '', signer TEXT DEFAULT '',
+                work_location TEXT DEFAULT '', file_sha256 TEXT DEFAULT '',
+                updated_at TEXT
+            )
+        """)
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_cp_user ON contract_passports (user_id, contract_year)")
         self.conn.execute("""
             CREATE TABLE IF NOT EXISTS corp_chat (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, branch TEXT NOT NULL,
@@ -79,14 +90,62 @@ class MXMemory:
                 is_directive INTEGER DEFAULT 0, created_at TEXT
             )
         """)
+        self._vec_cache = {}
         self.conn.commit()
+
     @staticmethod
     def _sha256(text: str) -> str:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
+    _LEGAL_SYNONYMS = {
+        "последствия": {"штраф", "неустойка", "пеня", "убыток", "расторжение", "ответственность", "взыскание"},
+        "срыв": {"просрочка", "нарушение", "неисполнение", "задержка", "непоставка"},
+        "пуско-наладочные": {"пнр", "монтаж", "наладка", "ввод", "эксплуатация"},
+        "подписал": {"подпись", "директор", "руководитель", "представитель", "лицо", "уполномоченный"}
+    }
+    def _extract_doc_passport(self, full_text: str, doc_name: str, user_id: str):
+        head = full_text[:3500]
+        tail = full_text[-2500:] if len(full_text) > 3500 else full_text
+        doc_type = "Документ"
+        for kw, label in [
+            (r'дополнительн\w+\s+соглашени\w+', 'Дополнительное соглашение'),
+            (r'приложени\w+\s*№?\s*\d*', 'Приложение'),
+            (r'государственн\w+\s+контракт\w*|муниципальн\w+\s+контракт\w*|контракт\w*', 'Контракт'),
+            (r'постановлени\w+', 'Постановление'),
+            (r'договор\w*', 'Договор')
+        ]:
+            if re.search(kw, head + " " + doc_name, re.I):
+                doc_type = label
+                break
+        place_m = re.search(r'(?:г\.|город|р\.п\.|пгт\.|с\.|пос\.|место\s+заключения[:\s]+)\s*([А-ЯЁ][А-ЯЁа-яё-]{2,28})', head)
+        signing_place = place_m.group(1).strip(" .,;") if place_m else ""
+        years = [int(y) for y in re.findall(r'\b(20\d{2})\b', head)]
+        contract_year = years[0] if years else 0
+        reg_m = re.search(r'(?:зарегистрирован\w*|дата\s+регистрации|огрн\s+от|создан\w*)[^\d]{0,25}(\d{2}\.\d{2}\.(19\d{2}|20\d{2})|\b(19\d{2}|20\d{2})\b)', full_text, re.I)
+        reg_year = 0
+        if reg_m:
+            ym = re.search(r'(19\d{2}|20\d{2})', reg_m.group(0))
+            if ym:
+                reg_year = int(ym.group(1))
+        inn_m = re.search(r'ИНН\s*[:№]?\s*(\d{2})\d{8,10}', full_text)
+        reg_code = inn_m.group(1) if inn_m else ""
+        org_m = re.search(r'((?:ООО|АО|ПАО|ЗАО|ИП|ФГУП|МУП)\s*[«"][^»"]{2,50}[»"])', head)
+        contractor = org_m.group(1) if org_m else ""
+        sign_m = re.search(r'(?:подписал|директор|руководитель|от\s+имени)[^А-ЯЁ\n]{0,35}([А-ЯЁ][а-яё]+\s+[А-ЯЁ]\.[А-ЯЁ]\.|[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+)', tail, re.I)
+        signer = sign_m.group(1) if sign_m else ""
+        age = (contract_year - reg_year) if (contract_year > 0 and reg_year > 0 and contract_year >= reg_year) else -1
+        f_hash = self._sha256(full_text[:4000] + doc_name)
+        self.conn.execute("DELETE FROM contract_passports WHERE user_id=? AND doc_name=?", (user_id, doc_name))
+        self.conn.execute(
+            """INSERT INTO contract_passports
+               (user_id, doc_name, contract_year, reg_year, company_age, region_code, region_name, contractor, signer, work_location, file_sha256, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (user_id, doc_name, contract_year, reg_year, age, reg_code, doc_type, contractor, signer, signing_place, f_hash, datetime.utcnow().isoformat())
+        )
     def _compile_quintuplet(self, sentence: str) -> Dict[str, Any]:
-        cond_m = re.search(r'(?:если|при условии, что|в случае, если|в случае)\s+([^,.;]+)', sentence, re.I)
+        cond_m = re.search(r'(?:если|при условии, что|в случае, если|в случае|вследствие|при нарушении|за просрочку|при неисполнении)\s+([^,.;]+)', sentence, re.I)
         exc_m = re.search(r'(?:за исключением|кроме|не распространяется на|если иное не)\s+([^,.;]+)', sentence, re.I)
+
         neg = int(bool(re.search(r'\b(не|ни|нельзя|запрещено|не вправе|отсутствует|не допускается)\b', sentence, re.I)))
 
         modality = "ФАКТ"
@@ -164,10 +223,11 @@ class MXMemory:
                 (user_id, q["subject"], q["subject_lemma"], q["predicate"], q["predicate_lemma"], q["object"], q["condition_if"], q["exception_unless"], q["negation"], q["modality"], q["homographs"], q["gent_chain"], sent, doc_name, h, now)
             )
             added.append({**q, "doc_name": doc_name, "sha256": h, "bell_status": "CONFLICT_RESOLVED" if conflicts else "CONSISTENT", "archived": conflicts})
+        if len(text) > 40:
+            self._extract_doc_passport(text, doc_name, user_id)
+        self._vec_cache.pop(user_id, None)
         self.conn.commit()
         return added
-
-
     def search(self, query: str, user_id: str = "default", must_words: str = "", cond_filter: str = "Все", limit: int = 10) -> List[Dict[str, Any]]:
         rows = self.conn.execute(
             "SELECT id, subject, predicate, object, condition_if, exception_unless, negation, modality, source_text, doc_name, sha256 FROM quintuplets WHERE user_id=? AND status='ACTIVE'",
@@ -176,24 +236,49 @@ class MXMemory:
         full_q = f"{query} {must_words}".strip()
         if not rows or not full_q:
             return []
-        q_words = re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', full_q.lower())
+        passports = {
+            p[0]: {"year": p[1], "reg": p[2], "age": p[3], "reg_code": p[4], "doc_type": p[5], "contractor": p[6], "signer": p[7], "place": p[8]}
+            for p in self.conn.execute(
+                "SELECT doc_name, contract_year, reg_year, company_age, region_code, region_name, contractor, signer, work_location FROM contract_passports WHERE user_id=?",
+                (user_id,)
+            ).fetchall()
+        }
+        age_m = re.search(r'не\s+менее\s+(\d+)\s*(?:лет|год)', full_q, re.I)
+        min_age = int(age_m.group(1)) if age_m else -1
+        yr_m = re.search(r'\b(20\d{2})\s*год', full_q, re.I)
+        req_year = int(yr_m.group(1)) if yr_m else 0
+        excl_local = bool(re.search(r'кроме\s+местн', full_q, re.I))
+        q_words = re.findall(r'[А-ЯЁа-яёA-Za-z0-9-]{3,}', full_q.lower())
         q_lemmas = {_parse_word(w)[0] for w in q_words} | set(q_words)
+        for base_w, syns in self._LEGAL_SYNONYMS.items():
+            if base_w in q_lemmas or any(s in q_lemmas for s in syns):
+                q_lemmas |= syns
         req_tokens = [_parse_word(w)[0] for w in re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', must_words.lower())]
-        q_norm_str = " ".join(_parse_word(w)[0] for w in q_words) or full_q.lower()
-
-        docs_norm = []
-        for r in rows:
-            hw = re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', f"{r[1]} {r[2]} {r[3]} {r[4] or ''} {r[5] or ''} {r[8]} {r[9] or ''}".lower())
-            docs_norm.append(" ".join(_parse_word(w)[0] for w in hw))
-
+        q_norm_str = " ".join(q_lemmas) or full_q.lower()
+        cache_entry = self._vec_cache.get(user_id)
+        if not cache_entry or cache_entry["cnt"] != len(rows):
+            docs_norm = []
+            for r in rows:
+                p_info = passports.get(r[9], {})
+                extra = f"{p_info.get('doc_type','')} {p_info.get('place','')} {p_info.get('contractor','')} {p_info.get('signer','')} {p_info.get('year','')}"
+                hw = re.findall(r'[А-ЯЁа-яёA-Za-z0-9-]{3,}', f"{r[1]} {r[2]} {r[3]} {r[4] or ''} {r[5] or ''} {r[8]} {r[9] or ''} {extra}".lower())
+                docs_norm.append(" ".join(_parse_word(w)[0] for w in hw))
+            vec, mat = None, None
+            try:
+                vec = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5))
+                mat = vec.fit_transform(docs_norm)
+            except Exception:
+                pass
+            cache_entry = {"cnt": len(rows), "docs_norm": docs_norm, "vec": vec, "mat": mat}
+            self._vec_cache[user_id] = cache_entry
+        docs_norm = cache_entry["docs_norm"]
         vec_scores = [0.0] * len(rows)
-        try:
-            vec = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5))
-            mat = vec.fit_transform(docs_norm + [q_norm_str])
-            vec_scores = cosine_similarity(mat[-1], mat[:-1]).flatten().tolist()
-        except Exception:
-            pass
-
+        if cache_entry["vec"] is not None and cache_entry["mat"] is not None:
+            try:
+                q_vec = cache_entry["vec"].transform([q_norm_str])
+                vec_scores = cosine_similarity(q_vec, cache_entry["mat"]).flatten().tolist()
+            except Exception:
+                pass
         scored = []
         for idx, r in enumerate(rows):
             if cond_filter == "Только с условиями (IF)" and not r[4]:
@@ -202,19 +287,32 @@ class MXMemory:
                 continue
             if cond_filter != "Все" and cond_filter in ("ОБЯЗАННОСТЬ", "ПРАВО", "ЗАПРЕТ") and r[7] != cond_filter:
                 continue
+            p_inf = passports.get(r[9], {})
+            if req_year > 0 and p_inf.get("year") and p_inf["year"] != req_year:
+                continue
+            if min_age >= 0 and (p_inf.get("age", -1) < min_age):
+                continue
+            if excl_local and p_inf.get("place") and p_inf["place"].lower() in full_q.lower() and p_inf.get("reg_code") in ("89", "02"):
+                continue
             hl = set(docs_norm[idx].split())
             if req_tokens and not all(rt in hl or rt in r[8].lower() for rt in req_tokens):
                 continue
             lex_score = len(q_lemmas & hl)
             total_score = lex_score * 1.5 + vec_scores[idx] * 2.0
-            if lex_score > 0 or vec_scores[idx] >= 0.16:
+            if lex_score > 0 or vec_scores[idx] >= 0.14:
+                meta_tag = ""
+                if p_inf:
+                    parts_m = [x for x in [p_inf.get("doc_type"), f"г. {p_inf['place']}" if p_inf.get("place") else "", f"{p_inf['year']} г." if p_inf.get("year") else "", p_inf.get("contractor"), f"Подписант: {p_inf['signer']}" if p_inf.get("signer") else "", f"Возраст фирмы: {p_inf['age']} лет" if p_inf.get("age", -1) >= 0 else ""] if x]
+                    if parts_m:
+                        meta_tag = " [" + " • ".join(parts_m) + "]"
                 scored.append((total_score, {
                     "id": r[0], "subject": r[1], "predicate": r[2], "object": r[3],
                     "condition_if": r[4], "exception_unless": r[5], "negation": bool(r[6]),
-                    "modality": r[7], "source": r[8], "doc_name": r[9] or "Ручной ввод", "sha256": r[10]
+                    "modality": r[7], "source": r[8] + meta_tag, "doc_name": r[9] or "Ручной ввод", "sha256": r[10]
                 }))
         scored.sort(key=lambda x: x[0], reverse=True)
         return [item[1] for item in scored[:limit]]
+
 
     def history(self, user_id: str = "default") -> List[Dict[str, Any]]:
         rows = self.conn.execute(
@@ -328,8 +426,9 @@ class MXMemory:
                     kind = "Документ"
                     txt_ext = self.extract_any_text(full_p)
                     if txt_ext.strip():
-                        self.add(txt_ext[:15000], user_id=user_id, doc_name=full_p)
+                        self.add(txt_ext[:250000], user_id=user_id, doc_name=full_p)
                     stats["docs"] += 1
+
                 if kind:
                     self.register_media_or_folder(user_id, fn, full_p, kind, sz, mtime)
                     if copy_sorted and os.path.exists(full_p):
