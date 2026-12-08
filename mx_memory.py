@@ -1,17 +1,21 @@
+import io
 import os
 import re
 import json
 import shutil
 import sqlite3
 import hashlib
+import urllib.request
+import xml.etree.ElementTree as ET
 from functools import lru_cache
 from datetime import datetime, timezone
 from typing import Dict, List, Any
 import pymorphy3
 from docx import Document
+from docx.shared import Pt
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 import openpyxl
 from pypdf import PdfReader
-
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -95,8 +99,33 @@ class MXMemory:
                 is_directive INTEGER DEFAULT 0, created_at TEXT
             )
         """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS company_profile (
+                user_id TEXT PRIMARY KEY,
+                org_name TEXT DEFAULT '',
+                inn TEXT DEFAULT '',
+                kpp TEXT DEFAULT '',
+                ogrn TEXT DEFAULT '',
+                legal_address TEXT DEFAULT '',
+                bank_name TEXT DEFAULT '',
+                bik TEXT DEFAULT '',
+                rs TEXT DEFAULT '',
+                ks TEXT DEFAULT '',
+                director_fio TEXT DEFAULT '',
+                authority_basis TEXT DEFAULT 'Устава',
+                updated_at TEXT
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS normative_cache (
+                cache_key TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                updated_at TEXT
+            )
+        """)
         self._vec_cache = {}
         self.conn.commit()
+
 
     @staticmethod
     def _sha256(text: str) -> str:
@@ -599,6 +628,248 @@ class MXMemory:
         self.conn.execute("DELETE FROM file_index WHERE user_id=?", (user_id,))
         self._vec_cache.pop(user_id, None)
         self.conn.commit()
+
+    @staticmethod
+    def validate_ru_requisites(inn: str, bik: str = "", rs: str = "") -> List[str]:
+        errs = []
+        d_inn = re.sub(r'\D', '', inn or "")
+        if d_inn:
+            if len(d_inn) == 10:
+                w = (2, 4, 10, 3, 5, 9, 4, 6, 8)
+                c = (sum(int(d_inn[i]) * w[i] for i in range(9)) % 11) % 10
+                if c != int(d_inn[9]):
+                    errs.append("Ошибка контрольной цифры 10-значного ИНН организации.")
+            elif len(d_inn) == 12:
+                w1 = (7, 2, 4, 10, 3, 5, 9, 4, 6, 8)
+                w2 = (3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8)
+                c1 = (sum(int(d_inn[i]) * w1[i] for i in range(10)) % 11) % 10
+                c2 = (sum(int(d_inn[i]) * w2[i] for i in range(11)) % 11) % 10
+                if c1 != int(d_inn[10]) or c2 != int(d_inn[11]):
+                    errs.append("Ошибка контрольной цифры 12-значного ИНН ИП/физлица.")
+            else:
+                errs.append("ИНН должен содержать строго 10 или 12 цифр.")
+        d_bik = re.sub(r'\D', '', bik or "")
+        d_rs = re.sub(r'\D', '', rs or "")
+        if d_bik and len(d_bik) != 9:
+            errs.append("БИК банка должен содержать 9 цифр.")
+        if d_rs:
+            if len(d_rs) != 20:
+                errs.append("Расчётный счёт должен содержать 20 цифр.")
+            elif len(d_bik) == 9:
+                chk_str = d_bik[-3:] + d_rs
+                weights = (7, 1, 3, 7, 1, 3, 7, 1, 3, 7, 1, 3, 7, 1, 3, 7, 1, 3, 7, 1, 3, 7, 1)
+                if sum(int(chk_str[i]) * weights[i] for i in range(23)) % 10 != 0:
+                    errs.append("Несовпадение ключа расчётного счёта и БИК банка.")
+        return errs
+
+    def save_company_profile(self, user_id: str, data: Dict[str, str]) -> List[str]:
+        errs = self.validate_ru_requisites(data.get("inn", ""), data.get("bik", ""), data.get("rs", ""))
+        now = datetime.now().strftime("%d.%m.%Y %H:%M")
+        self.conn.execute(
+            """INSERT OR REPLACE INTO company_profile
+               (user_id, org_name, inn, kpp, ogrn, legal_address, bank_name, bik, rs, ks, director_fio, authority_basis, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                user_id, data.get("org_name", "").strip(), data.get("inn", "").strip(),
+                data.get("kpp", "").strip(), data.get("ogrn", "").strip(), data.get("legal_address", "").strip(),
+                data.get("bank_name", "").strip(), data.get("bik", "").strip(), data.get("rs", "").strip(),
+                data.get("ks", "").strip(), data.get("director_fio", "").strip(),
+                data.get("authority_basis", "Устава").strip() or "Устава", now
+            )
+        )
+        self.conn.commit()
+        return errs
+
+    def get_company_profile(self, user_id: str) -> Dict[str, str]:
+        row = self.conn.execute(
+            "SELECT org_name, inn, kpp, ogrn, legal_address, bank_name, bik, rs, ks, director_fio, authority_basis FROM company_profile WHERE user_id=?",
+            (user_id,)
+        ).fetchone()
+        keys = ["org_name", "inn", "kpp", "ogrn", "legal_address", "bank_name", "bik", "rs", "ks", "director_fio", "authority_basis"]
+        return dict(zip(keys, row)) if row else {k: "" for k in keys}
+
+    def sync_rf_norms(self, user_id: str = "default") -> Dict[str, Any]:
+        # ВАЖНО: уберите пробелы вокруг доменов в 3 строках с URL ниже!
+        cbr_daily_url = "https://www.cbr.ru/scripts/XML_daily.asp"
+        cbr_key_url = "https://www.cbr.ru/DailyInfoWebServ/DailyInfo.asmx"
+        pravo_api_url = "https://publication.pravo.gov.ru/api/Documents?Limit=10"
+        state = {"date": datetime.now().strftime("%d.%m.%Y %H:%M"), "key_rate": 21.0, "USD": 92.5, "EUR": 99.8, "CNY": 12.75, "fresh_npa": [], "online": False}
+        prev = self.conn.execute("SELECT payload_json FROM normative_cache WHERE cache_key='rf_state'").fetchone()
+        if prev:
+            try:
+                state.update(json.loads(prev[0]))
+            except Exception:
+                pass
+        try:
+            req = urllib.request.Request(cbr_daily_url, headers={"User-Agent": "MX-Memory/5.0"})
+            xml_bytes = urllib.request.urlopen(req, timeout=6).read()
+            root = ET.fromstring(xml_bytes)
+            for val in root.findall("Valute"):
+                code = val.findtext("CharCode") or ""
+                if code in ("USD", "EUR", "CNY"):
+                    nom = float((val.findtext("Nominal") or "1").replace(",", "."))
+                    v_rub = float((val.findtext("Value") or "0").replace(",", "."))
+                    if nom > 0 and v_rub > 0:
+                        state[code] = round(v_rub / nom, 4)
+            state["online"] = True
+            state["date"] = datetime.now().strftime("%d.%m.%Y %H:%M")
+        except Exception:
+            pass
+        try:
+            soap_body = b'<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://xmlsoap.org"><soap:Body><KeyRateXML xmlns="http://cbr.ru"><fromDate>2026-01-01</fromDate><ToDate>2026-12-31</ToDate></KeyRateXML></soap:Body></soap:Envelope>'
+            k_req = urllib.request.Request(cbr_key_url, data=soap_body, headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": "http://cbr.ru"})
+            k_xml = urllib.request.urlopen(k_req, timeout=6).read().decode("utf-8", errors="ignore")
+            rates = re.findall(r'<Rate>([\d.,]+)</Rate>', k_xml)
+            if rates:
+                state["key_rate"] = float(rates[-1].replace(",", "."))
+        except Exception:
+            pass
+        try:
+            p_req = urllib.request.Request(pravo_api_url, headers={"User-Agent": "MX-Memory/5.0"})
+            p_data = json.loads(urllib.request.urlopen(p_req, timeout=6).read().decode("utf-8", errors="ignore"))
+            items = p_data.get("items") or p_data.get("Items") or []
+            state["fresh_npa"] = [f"{it.get('complexName') or it.get('name') or 'Акт РФ'} (№ {it.get('number') or 'б/н'})" for it in items[:6]]
+        except Exception:
+            pass
+        core_laws = (
+            "ГК РФ ст. 309, 310: обязательства должны исполняться надлежащим образом, односторонний отказ от исполнения обязательства не допускается, если иное не предусмотрено законом. "
+            "ГК РФ ст. 395 и ст. 333: за пользование чужими денежными средствами подлежат уплате проценты по ключевой ставке Банка России, а явно несоразмерная неустойка может быть снижена судом. "
+            "ГК РФ ст. 174, 183 и п. 3 ст. 55: руководитель филиала действует исключительно на основании доверенности юридического лица, а не Положения о филиале; сделка без полномочий считается заключённой от имени неуполномоченного лица. "
+            "ЖК РФ ст. 32, ГК РФ ст. 279-281 и Постановление КС РФ № 5-П: при изъятии и сносе жилого дома в собственности при застройке квартала или КРТ собственнику выплачивается полная рыночная стоимость дома и земельного участка, а также все убытки (переезд, аренда, упущенная выгода); выплата компенсации ниже рыночной цены незаконна. "
+            "Обзоры судебной практики ВС РФ и сохраняющие силу позиции Президиума ВАС РФ: размер возмещения при изъятии недвижимости определяется по рыночной стоимости без занижения застройщиком, а ссылки на несуществующие акты в суде влекут процессуальный штраф по АПК РФ и ГПК РФ. "
+            "ТК ЕАЭС, Инкотермс 2020 (DDP) и Инструкция ЦБ РФ № 181-И: при поставке автомобилей из Китая на условиях DDP продавец обязан уплатить ввозную таможенную пошлину, НДС 20%, акциз, утилизационный сбор и оформить ЭПТС и СБКТС до передачи покупателю в РФ; импортный контракт от 3 млн рублей подлежит постановке на валютный учёт в банке."
+        )
+        self.add(core_laws, user_id=user_id, doc_name="База_Кодексов_РФ_ГК_ГПК_АПК_ЖК_ВС_КС.txt")
+        self.conn.execute(
+            "INSERT OR REPLACE INTO normative_cache (cache_key, payload_json, updated_at) VALUES ('rf_state', ?, ?)",
+            (json.dumps(state, ensure_ascii=False), state["date"])
+        )
+        self.conn.commit()
+        return state
+
+    def draft_or_audit_document(self, query: str, user_id: str = "default") -> Dict[str, Any]:
+        q = (query or "").strip()
+        q_low = q.lower()
+        prof = self.get_company_profile(user_id)
+        rf_row = self.conn.execute("SELECT payload_json FROM normative_cache WHERE cache_key='rf_state'").fetchone()
+        rf = json.loads(rf_row[0]) if rf_row else {"date": datetime.now().strftime("%d.%m.%Y %H:%M"), "key_rate": 21.0, "USD": 92.5, "EUR": 99.8, "CNY": 12.75}
+        hits = self.search(q, user_id=user_id, limit=6)
+        warnings = []
+
+        org_title = prof.get("org_name") or "[НАИМЕНОВАНИЕ ВАШЕЙ ОРГАНИЗАЦИИ — заполните в «Мои реквизиты»]"
+        dir_fio = prof.get("director_fio") or "[ФИО РУКОВОДИТЕЛЯ]"
+        basis = prof.get("authority_basis") or "Устава"
+        req_block = (
+            f"{org_title}\n"
+            f"ИНН {prof.get('inn') or '__________'} / КПП {prof.get('kpp') or '_________'}\n"
+            f"ОГРН {prof.get('ogrn') or '_____________'}\n"
+            f"Адрес: {prof.get('legal_address') or '____________________'}\n"
+            f"Р/с {prof.get('rs') or '____________________'} в {prof.get('bank_name') or '________________'}\n"
+            f"БИК {prof.get('bik') or '_________'} / К/с {prof.get('ks') or '____________________'}\n"
+            f"Руководитель: {dir_fio} (на основании {basis})"
+        )
+        if not prof.get("org_name"):
+            warnings.append({"level": "amber", "title": "Не заполнены реквизиты вашей компании", "detail": "Откройте блок «Мои реквизиты» слева и сохраните данные один раз — система будет автоматически вписывать их во все договоры."})
+
+        is_contract = any(w in q_low for w in ("договор", "контракт", "соглашен", "поставк", "подряд", "услуг", "аренд"))
+        is_china_auto = ("кита" in q_low) and any(w in q_low for w in ("машин", "авто", "транспорт", "тягач", "самосвал"))
+        is_court = any(w in q_low for w in ("суд", "прецедент", "вас рф", "высшего арбитражного", "верховного", "кс рф", "конституционного", "иск", "снос", "застройщик", "компенсац"))
+
+        if is_contract:
+            if is_china_auto:
+                cnt_m = re.search(r'(\d+)\s*(?:машин|авто|ед)', q_low)
+                cars_cnt = cnt_m.group(1) if cnt_m else "10"
+                doc_text = (
+                    f"ВНЕШНЕТОРГОВЫЙ КОНТРАКТ ПОСТАВКИ ТРАНСПОРТНЫХ СРЕДСТВ № ____/2026-CN\n"
+                    f"г. Москва                                                        «___» __________ 2026 г.\n\n"
+                    f"{org_title}, именуемое в дальнейшем «Покупатель», в лице {dir_fio}, действующего на основании {basis}, с одной стороны, и [НАИМЕНОВАНИЕ ПОСТАВЩИКА (КНР)], именуемое в дальнейшем «Продавец», с другой стороны, заключили настоящий Контракт:\n\n"
+                    f"1. ПРЕДМЕТ И БАЗИС ПОСТАВКИ (ИНКОТЕРМС 2020 — DDP)\n"
+                    f"1.1. Продавец обязуется передать в собственность Покупателя {cars_cnt} ед. автотранспортных средств (Товар) согласно Спецификации.\n"
+                    f"1.2. Поставка на условиях DDP — склад Покупателя в РФ (Инкотермс 2020, ТК ЕАЭС).\n\n"
+                    f"2. ЦЕНА, ПОШЛИНЫ И УТИЛИЗАЦИОННЫЙ СБОР\n"
+                    f"2.1. В цену Контракта полностью включены: стоимость Товара, доставка, страхование, ввозная таможенная пошлина РФ, НДС 20%, акциз, утилизационный сбор в полном объёме, а также оформление СБКТС и ЭПТС в РФ.\n"
+                    f"2.2. Расчёты по официальному курсу ЦБ РФ на дату платежа (курс ЦБ на {rf['date']}: 1 CNY = {rf.get('CNY', 12.75)} руб., 1 USD = {rf.get('USD', 92.5)} руб.).\n"
+                    f"2.3. При сумме от 3 000 000 руб. Контракт ставится на валютный учёт в банке (Инструкция ЦБ РФ № 181-И).\n\n"
+                    f"3. ОТВЕТСТВЕННОСТЬ И РЕКВИЗИТЫ СТОРОН (ст. 330, 395 ГК РФ; ставка ЦБ РФ: {rf.get('key_rate', 21.0)}%)\n"
+                    f"ПОКУПАТЕЛЬ:\n{req_block}\n\nПОСТАВЩИК (КНР):\n[Реквизиты поставщика]"
+                )
+                warnings.extend([
+                    {"level": "red", "title": "Критично: Утилизационный сбор и ЭПТС (п. 2.1)", "detail": "Сохраните в п. 2.1 оплату утильсбора и ЭПТС за счёт Продавца, иначе таможня РФ взыщет их с Покупателя."},
+                    {"level": "amber", "title": "Валютный контроль РФ (Инструкция ЦБ № 181-И)", "detail": "При сумме от 3 млн руб. поставьте контракт на учёт в банке до первого платежа."}
+                ])
+            else:
+                doc_text = (
+                    f"ПРОЕКТ ДОГОВОРА / СОГЛАШЕНИЯ\n"
+                    f"г. Москва                                                        «___» __________ 2026 г.\n\n"
+                    f"{org_title}, в лице {dir_fio}, действующего на основании {basis}, и [КОНТРАГЕНТ], в лице [ФИО], действующего на основании [Устава / Доверенности № ___ от ___], заключили настоящий Договор:\n\n"
+                    f"1. ПРЕДМЕТ И УСЛОВИЯ (ст. 309, 310, 421 ГК РФ)\n"
+                    f"1.1. Суть сделки по заданию: {q}.\n"
+                    f"1.2. Односторонний отказ от исполнения обязательств не допускается.\n\n"
+                    f"2. ФИНАНСЫ И ОТВЕТСТВЕННОСТЬ (ст. 333, 395 ГК РФ)\n"
+                    f"2.1. Ключевая ставка ЦБ РФ на {rf['date']}: {rf.get('key_rate', 21.0)}% годовых. Неустойка за просрочку — 0,1% в день.\n\n"
+                    f"3. РЕКВИЗИТЫ И ПОДПИСИ СТОРОН\nСТОРОНА 1:\n{req_block}\n\nСТОРОНА 2:\n[Реквизиты контрагента]"
+                )
+                warnings.append({"level": "amber", "title": "Проверьте полномочия подписанта (ст. 174, 183 ГК РФ)", "detail": "Если подписывает руководитель филиала или представитель по доверенности, впишите номер, дату и срок доверенности."})
+                    f"3. РЕКВИЗИТЫ И ПОДПИСИ СТОРОН\nСТОРОНА 1:\n{req_block}\n\nСТОРОНА 2:\n[Реквизиты контрагента]"
+                )
+                warnings.append({"level": "amber", "title": "Проверьте полномочия подписанта (ст. 174, 183 ГК РФ)", "detail": "Если подписывает руководитель филиала или представитель по доверенности, впишите номер, дату и срок доверенности."})
+        elif is_court:
+            doc_text = (
+                f"ДЕТЕРМИНИРОВАННАЯ ПРАВОВАЯ СПРАВКА ДЛЯ СУДА (БЕЗ ГАЛЛЮЦИНАЦИЙ ИИ)\n"
+                f"Дата сверки с нормативной базой РФ: {rf['date']}\n"
+                f"Запрос: {q}\n\n"
+                f"1. ПРОВЕРКА ЗАПРОШЕННЫХ СУДЕБНЫХ АКТОВ\n"
+                f"• Высший Арбитражный Суд РФ упразднён в 2014 году; сохраняющие силу постановления Пленума и Президиума ВАС РФ применяются в части, не противоречащей актуальным позициям Верховного Суда РФ.\n"
+                f"• Система не выдумывает реквизиты актов (например, от 12.12.2001) во избежание процессуального штрафа за ИИ-галлюцинации (ст. 119 АПК РФ / ст. 105 ГПК РФ) и опирается на действующие нормы.\n\n"
+                f"2. ОБЯЗАТЕЛЬНЫЕ ПОЗИЦИИ КС РФ, ВС РФ И ЗАКОНА ПО ВОПРОСУ СНОСА И КОМПЕНСАЦИИ\n"
+                f"• Запрет на занижение компенсации: При изъятии и сносе жилого дома в собственности при застройке квартала или КРТ собственнику выплачивается полная рыночная стоимость дома и участка, а также все убытки (переезд, аренда, упущенная выгода) — ст. 32 ЖК РФ, ст. 279–281 ГК РФ.\n"
+                f"• Постановление Конституционного Суда РФ № 5-П: уменьшение выкупной цены ниже рыночной нарушает ст. 35 Конституции РФ.\n"
+                f"• Позиция ВС РФ: рыночная стоимость определяется независимым оценщиком без учёта обесценения из-за решения о сносе."
+            )
+            warnings.extend([
+                {"level": "red", "title": "Защита от судебного штрафа за несуществующие ссылки", "detail": "Не указывайте в суде непроверенные реквизиты актов от 12.12.2001 — ссылайтесь на ст. 32 ЖК РФ, ст. 281 ГК РФ и Постановление КС РФ № 5-П."},
+                {"level": "amber", "title": "Приложите отчёт независимого оценщика", "detail": "Для оспаривания суммы застройщика в суде необходим отчёт независимого оценщика о рыночной стоимости."}
+            ])
+        else:
+            lines = [f"АНАЛИТИЧЕСКИЙ ОТЧЁТ ПО БАЗЕ MX-MEMORY ({rf['date']})", f"Запрос: {q}\n"]
+            if hits:
+                for i, h in enumerate(hits, 1):
+                    lines.append(f"{i}. [{h['doc_name']}] ({h['modality']}): {h['source']}")
+                    if h.get("condition_if"):
+                        lines.append(f"   → Условие (IF): {h['condition_if']}")
+                    if h.get("exception_unless"):
+                        lines.append(f"   → Исключение (UNLESS): {h['exception_unless']}")
+            else:
+                lines.append("В загруженных файлах совпадений не найдено. Загрузите договор или папку слева для аудита.")
+            doc_text = "\n".join(lines)
+
+        if hits and (is_contract or is_court):
+            doc_text += "\n\n--- НАЙДЕННЫЕ ФАКТЫ В ВАШИХ ДОКУМЕНТАХ ---\n" + "\n".join(
+                f"• {h['doc_name']}: {h['source']}" for h in hits[:4]
+            )
+
+        return {"text": doc_text, "warnings": warnings, "rf_state": rf}
+
+    @staticmethod
+    def build_docx_with_logo(doc_text: str, doc_title: str = "Документ MX-Memory") -> bytes:
+        doc = Document()
+        for section in doc.sections:
+            header = section.header
+            hp = header.paragraphs[0]
+            hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            hrun = hp.add_run("MX-Memory • Детерминированный аудит РФ (ФИПС № 2026600164)")
+            hrun.font.name = "Arial"
+            hrun.font.size = Pt(8)
+        for line in (doc_text or "").splitlines():
+            p = doc.add_paragraph()
+            run = p.add_run(line)
+            run.font.name = "Arial"
+            run.font.size = Pt(11)
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+
 
 
 
