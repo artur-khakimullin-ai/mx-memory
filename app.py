@@ -69,8 +69,12 @@ mem = get_engine()
 if "mx_contour" not in st.session_state:
     st.session_state["mx_contour"] = f"private_{uuid.uuid4().hex[:10]}"
 user_id = st.session_state["mx_contour"]
+if not hasattr(mem, "sync_rf_norms"):
+    st.cache_resource.clear()
+    mem = get_engine()
 if "rf_state" not in st.session_state:
     st.session_state["rf_state"] = mem.sync_rf_norms(user_id=user_id)
+
 rf_cur = st.session_state["rf_state"]
 
 st.markdown(f"""
