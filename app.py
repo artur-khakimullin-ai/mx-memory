@@ -249,9 +249,8 @@ with tab_user:
                 else:
                     mem.register_media_or_folder(user_id, f.name, f"Загружено/{f.name}", "Медиа", len(rb)/1024.0)
             st.success(f"Добавлено файлов: {len(up_f)}")
+with tab_chrono:
 
-
-    b_find, b_clr = st.columns([3, 1])
     with b_clr:
         if st.button("Очистить всё", use_container_width=True):
             if hasattr(mem, "clear_user_data"):
