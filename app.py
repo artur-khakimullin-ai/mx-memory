@@ -255,33 +255,6 @@ with tab_user:
             st.success(f"Добавлено файлов: {len(up_f)}")
 with tab_chrono:
 
-    with b_clr:
-        if st.button("Очистить всё", use_container_width=True):
-            if hasattr(mem, "clear_user_data"):
-                mem.clear_user_data(user_id)
-            else:
-                st.cache_resource.clear()
-                mem.conn.execute("DELETE FROM quintuplets WHERE user_id=?", (user_id,))
-                mem.conn.commit()
-            st.session_state["file_blobs"] = {}
-            st.session_state["mx_contour"] = f"private_{uuid.uuid4().hex[:10]}"
-            st.success("Все ваши загруженные файлы и записи текущей сессии полностью удалены.")
-            st.rerun()
-
-
-    if "file_blobs" not in st.session_state:
-        st.session_state["file_blobs"] = {}
-
-    def _render_dl_btn(doc_or_path: str, label_name: str, key_suf: str):
-        blobs = st.session_state.get("file_blobs", {})
-        base_n = os.path.basename(doc_or_path)
-        if base_n in blobs:
-            st.download_button(f"Скачать найденный файл ({base_n})", data=blobs[base_n], file_name=base_n, key=f"dl_{key_suf}")
-        elif os.path.isfile(doc_or_path):
-            with open(doc_or_path, "rb") as fp_r:
-                st.download_button(f"Скачать найденный файл ({base_n})", data=fp_r.read(), file_name=base_n, key=f"dl_{key_suf}")
-
-with tab_chrono:
     with st.expander("Описание и возможности MX-Memory", expanded=False):
         st.markdown("""
         ### Назначение системы MX-Memory (платформа MXPro 5.0 • ФИПС № 2026600164)
