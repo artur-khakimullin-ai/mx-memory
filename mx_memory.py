@@ -716,8 +716,9 @@ class MXMemory:
         except Exception:
             pass
         try:
-            soap_body = b'<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://xmlsoap.org"><soap:Body><KeyRateXML xmlns="http://cbr.ru"><fromDate>2026-01-01</fromDate><ToDate>2026-12-31</ToDate></KeyRateXML></soap:Body></soap:Envelope>'
-            k_req = urllib.request.Request(cbr_key_url, data=soap_body, headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": "http://cbr.ru"})
+            soap_body = b'<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><KeyRateXML xmlns="http://web.cbr.ru/"><fromDate>2026-01-01</fromDate><ToDate>2026-12-31</ToDate></KeyRateXML></soap:Body></soap:Envelope>'
+            k_req = urllib.request.Request(cbr_key_url, data=soap_body, headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": "http://web.cbr.ru/KeyRateXML"})
+
             k_xml = urllib.request.urlopen(k_req, timeout=6).read().decode("utf-8", errors="ignore")
             rates = re.findall(r'<Rate>([\d.,]+)</Rate>', k_xml)
             if rates:
@@ -810,10 +811,8 @@ class MXMemory:
                     f"3. РЕКВИЗИТЫ И ПОДПИСИ СТОРОН\nСТОРОНА 1:\n{req_block}\n\nСТОРОНА 2:\n[Реквизиты контрагента]"
                 )
                 warnings.append({"level": "amber", "title": "Проверьте полномочия подписанта (ст. 174, 183 ГК РФ)", "detail": "Если подписывает руководитель филиала или представитель по доверенности, впишите номер, дату и срок доверенности."})
-                    f"3. РЕКВИЗИТЫ И ПОДПИСИ СТОРОН\nСТОРОНА 1:\n{req_block}\n\nСТОРОНА 2:\n[Реквизиты контрагента]"
-                )
-                warnings.append({"level": "amber", "title": "Проверьте полномочия подписанта (ст. 174, 183 ГК РФ)", "detail": "Если подписывает руководитель филиала или представитель по доверенности, впишите номер, дату и срок доверенности."})
         elif is_court:
+
             doc_text = (
                 f"ДЕТЕРМИНИРОВАННАЯ ПРАВОВАЯ СПРАВКА ДЛЯ СУДА (БЕЗ ГАЛЛЮЦИНАЦИЙ ИИ)\n"
                 f"Дата сверки с нормативной базой РФ: {rf['date']}\n"
