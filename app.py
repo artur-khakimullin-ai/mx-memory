@@ -69,64 +69,68 @@ mem = get_engine()
 if "mx_contour" not in st.session_state:
     st.session_state["mx_contour"] = f"private_{uuid.uuid4().hex[:10]}"
 user_id = st.session_state["mx_contour"]
+if "rf_state" not in st.session_state:
+    st.session_state["rf_state"] = mem.sync_rf_norms(user_id=user_id)
+rf_cur = st.session_state["rf_state"]
 
-st.markdown("""
+st.markdown(f"""
 <div class="mx-card mx-head">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-    <h1 class="mx-title">MX-Memory • Умный поиск по документам, таблицам и дискам</h1>
-        <span class="mx-tag">ФИПС № 2026600164 • ТОЧНЫЙ ОТВЕТ БЕЗ ГАЛЛЮЦИНАЦИЙ • CPU</span>
-
+    <h1 class="mx-title">MX-Memory • Детерминированный юридический и корпоративный ИИ-помощник</h1>
+    <span class="mx-tag">ФИПС № 2026600164 • CPU-ONLY • 152-ФЗ / 243-ФЗ</span>
   </div>
-  <div class="mx-sub">Находит нужный документ, дату договора, сумму, таблицу Excel, PDF, фото или видео среди неразобранных файлов.</div>
+  <div class="mx-sub">Актуальная база РФ ({rf_cur.get('date', '')}): Ставка ЦБ РФ — <b>{rf_cur.get('key_rate', 21.0)}%</b> • CNY — <b>{rf_cur.get('CNY', 12.75)} ₽</b> • USD — <b>{rf_cur.get('USD', 92.5)} ₽</b> • Кодексы (ГК, ГПК, АПК, ЖК РФ) и позиции ВС / КС РФ</div>
 </div>
 """, unsafe_allow_html=True)
 
-with st.expander("Зачем нужен MX-Memory • Подробная инструкция и сравнение с западными аналогами", expanded=False):
-    st.markdown("""
-    **Для чего нужен сервис и почему он необходим каждому пользователю и компании:**
-    * **Обычному пользователю:** на компьютерах, ноутбуках и телефонах годами копятся тысячи неразобранных документов, сканов PDF, таблиц Excel, фото и видео. `MX-Memory` за секунды находит нужный файл по смыслу или расплывчатому описанию (даже если вы забыли название и папку) и раскладывает архив по датам (**Год / Месяц / День / Час**) без удаления и изменения исходных файлов.
-    * **Компаниям, бухгалтерии и госсектору:** западные ИИ-слои памяти требуют дорогих видеокарт, отправляют документы в зарубежные облака и «выдумывают» цифры. `MX-Memory` работает на обычном офисном процессоре (CPU), понимает условия («если») и исключения («кроме»), сверяет противоречия в договорах и напрямую обменивается данными с `1С`.
+if st.button("Обновить базу РФ (ЦБ РФ • Кодексы ГК/ГПК/АПК/ЖК • Позиции ВС/КС РФ)", use_container_width=True):
+    st.session_state["rf_state"] = mem.sync_rf_norms(user_id=user_id)
+    st.success("База кодексов РФ, позиций высших судов, ключевой ставки и курсов ЦБ РФ обновлена.")
+    st.rerun()
 
-    **Как пользоваться за 3 простых шага:**
-    1. **Подключите папку на диске или загрузите файлы** на первой вкладке (поддерживаются Word `.docx`, Excel `.xlsx`, PDF `.pdf`, текст `.txt`, фото и видео).
-    2. **Задайте вопрос своими словами** в окне поиска и нажмите **«Найти»** — система покажет точный файл, строку таблицы или страницу PDF.
-    3. **Для разбора больших архивов по датам** откройте вторую вкладку **«Систематизация по датам и расплывчатый поиск»**, а для работы с `1С`, печатью протоколов и нейросетями РФ — третью вкладку **«Для специалистов»**.
+with st.expander("Описание и возможности MX-Memory • Сравнение с аналогами и сложные примеры", expanded=False):
+    st.markdown("""
+    ### Назначение системы MX-Memory (платформа MXPro 5.0 • ФИПС № 2026600164)
+    **MX-Memory** — это суверенный детерминированный помощник для юристов, руководителей, бухгалтерии и любого специалиста. В одном окне вы формулируете задачу (или надиктовываете голосом), а в соседнем окне получаете готовый отредактированный договор, правовую справку для суда или точный отчёт по вашим файлам на диске **с подсветкой рисков и без галлюцинаций ИИ**.
+
+    ### Что умеет система (100% на офисном CPU без зарубежных облаков):
+    1. **Конструктор договоров и контрактов с автоподстановкой реквизитов:** Один раз сохраните реквизиты вашей компании — система проверит контрольные цифры ИНН, ОГРН и БИК по алгоритмам ФНС/ЦБ РФ и будет сама вписывать их во все договоры, контракты и допсоглашения.
+    2. **Живая нормативная база РФ «Здесь и сейчас»:** По одной кнопке синхронизируется с Банком России (`cbr.ru` — ключевая ставка и курсы валют), Официальным порталом правовой информации (`pravo.gov.ru`) и позициями Пленумов ВС РФ, ВАС РФ и КС РФ (включая ГК РФ, ГПК РФ, АПК РФ, ЖК РФ и ТК ЕАЭС). При работе без интернета использует последний сохранённый снимок базы.
+    3. **Защита от судебных штрафов за ИИ-галлюцинации:** В отличие от обычных нейросетей (ChatGPT, GigaChat), которые выдумывают несуществующие номера дел и статей, MX-Memory опирается строго на реальные законы и ваши файлы, прикладывая к каждому документу фирменный колонтитул и протокол проверки.
+    4. **Подсветка рисков прямо в тексте:** Автоматически выделяет места, требующие внимания (неучтённый утильсбор при ввозе авто из Китая, отсутствие ссылки на доверенность у филиала, ссылки на упразднённый ВАС РФ).
+    5. **Поиск по дискам, таблицам Excel, PDF, фото и видео + обмен с 1С:** Мгновенно находит нужные факты в неразобранных архивах и раскладывает файлы по датам (**Год / Месяц / День / Час**) без удаления оригиналов.
     """)
     st.markdown("""
     <table class="mx-tbl">
       <thead>
         <tr>
-          <th style="width:24%;">Параметр</th>
-          <th style="width:36%;">Западные сервисы (Mem0, Letta, Zep)</th>
-          <th style="width:40%;">MX-Memory (Россия • MXPro 5.0)</th>
+          <th style="width:22%;">Критерий</th>
+          <th style="width:26%;">Гарант / 1С / Битрикс24</th>
+          <th style="width:24%;">Обычные ИИ-чаты (GPT / LLM)</th>
+          <th style="width:28%;">MX-Memory (Россия • ФИПС № 2026600164)</th>
         </tr>
       </thead>
       <tbody>
-        <tr><td><b>Оборудование и цена</b></td><td>Требуют дорогих видеокарт (GPU) и сжигают токены при каждом обращении к базе.</td><td><b>100% на обычном CPU (0 ₽ на GPU).</b> Индексация и поиск по дискам работают без расхода токенов.</td></tr>
-        <tr><td><b>Поиск по дискам, фото и видео</b></td><td>Только код SDK для программистов; не умеют индексировать папки с фото, видео и таблицами.</td><td><b>Полноценный поисковик в 1 клик:</b> Word, Excel, PDF, фото, видео и хронология Год / Месяц / День / Час.</td></tr>
-        <tr><td><b>Точность на договорах и цифрах</b></td><td>Нейросеть пересказывает текст и часто теряет исключения («кроме госконтрактов»).</td><td><b>Детерминированные квинтуплеты (IF / UNLESS):</b> точная цитата, лист Excel, страница PDF и аудит противоречий.</td></tr>
-        <tr><td><b>Безопасность и интеграция</b></td><td>Зарубежные серверы (риск утечки по 152-ФЗ), нет связи с 1С.</td><td><b>Закрытый контур РФ, обмен с 1С (Windows-1251),</b> печать протокола с кодом ЭЦП и мост к GigaChat / YandexGPT.</td></tr>
+        <tr><td><b>Достоверность ссылок</b></td><td>Требуют ручного поиска и настройки сложных шаблонов.</td><td>Выдумывают несуществующие судебные акты (риск штрафа в суде).</td><td><b>Детерминированное ядро + живые кодексы и ВС/КС РФ:</b> нулевые галлюцинации.</td></tr>
+        <tr><td><b>Автореквизиты и ВЭД</b></td><td>Нужны дорогие подписки ИТС или CRM.</td><td>Не знают актуальный курс ЦБ РФ и путают утильсбор с пошлиной.</td><td><b>Автоподстановка реквизитов + проверка ИНН/БИК + живой курс ЦБ РФ и DDP.</b></td></tr>
+        <tr><td><b>Приватность (152-ФЗ)</b></td><td>Облачные CRM передают договоры на внешние серверы.</td><td>Прямая утечка коммерческой тайны при загрузке договора.</td><td><b>100% локально на CPU:</b> файлы компании не покидают ваш компьютер.</td></tr>
       </tbody>
     </table>
     """, unsafe_allow_html=True)
     st.markdown("""
-    **Тарифы и условия использования (сейчас — бесплатный открытый тест до 1 февраля 2027 г.):**
-    <table class="mx-tbl">
-      <thead>
-        <tr>
-          <th style="width:28%;">Тариф и категория</th>
-          <th style="width:24%;">Стоимость с 01.02.2027</th>
-          <th style="width:48%;">Включённые возможности</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr><td><b>Базовый (Физлица)</b></td><td><b>0 ₽ (Бесплатно)</b></td><td>Пробный период 14 дней на полный доступ, далее бесплатно до 20 документов, фото и видео в одной сессии.</td></tr>
-        <tr><td><b>Личный / Домашний (Физлица и самозанятые)</b></td><td><b>490 ₽ / мес</b><br>(или 3 900 ₽ / год)</td><td>Безлимитный поиск по дискам ПК и ноутбука, хронология Год / Месяц / День / Час без удаления оригиналов, скачивание в 1 клик.</td></tr>
-        <tr><td><b>Офис / Малый бизнес (ИП и ООО до 10 мест)</b></td><td><b>2 900 ₽ / мес</b><br>(или 29 000 ₽ / год)</td><td>Полный поиск + вкладка для специалистов: обмен с 1С (Windows-1251), аудит противоречий в договорах и сметах, печать протоколов с кодом ЭЦП.</td></tr>
-        <tr><td><b>Корпоративный On-Premise (Юрлица / Сервер)</b></td><td><b>от 140 000 ₽</b><br>(разовая лицензия)</td><td>Автономная установка в закрытый контур предприятия без интернета и GPU, до 2 000+ файлов за проход, REST API / MCP-мост к GigaChat / YandexGPT и 1С.</td></tr>
-      </tbody>
-    </table>
+    ---
+    ### Примеры сложных запросов и как MX-Memory их решает:
+    1. **Судебный спор по сносу дома в собственности (Юрист в арбитражном суде):**
+       * *Запрос:* «Мне нужен акт от 12.12.2001 Высшего Арбитражного суда РФ или прецедент от суда о том, может ли застройщик снести дом в собственности, если у него есть право застройки всего квартала, и выплатить компенсацию не по рыночной цене».
+       * *Как решает MX-Memory:* Предупреждает, что ВАС РФ упразднён в 2014 г., и не выдумывает несуществующий акт от 12.12.2001 (защищая юриста от штрафа в суде). Приводит действующие обязательные нормы: **ст. 32 ЖК РФ, ст. 279–281 ГК РФ и Постановление КС РФ № 5-П** — принудительный снос при застройке квартала (КРТ) допускается только при выплате **полной рыночной стоимости** дома, земли и всех убытков; занижение компенсации ниже рыночной незаконно.
+    2. **Внешнеторговый контракт с Китаем на поставку автомобилей (Директор):**
+       * *Запрос:* «Составь договор поставки из Китая с учётом действующего законодательства 10 машин, чтобы таможенные пошлины были уже включены в цену товара».
+       * *Как решает MX-Memory:* Автоматически формирует контракт на базисе **DDP (Инкотермс 2020 — склад Покупателя в РФ)**, включает в цену пошлины, НДС 20%, акциз, **утилизационный сбор и оформление ЭПТС/СБКТС**, подставляет реквизиты вашей компании, курс юаня ЦБ РФ и предупреждает о постановке контракта на валютный учёт по **Инструкции ЦБ РФ № 181-И** (от 3 млн руб.).
+    3. **Тендерный отбор подрядчиков и аудит договоров на диске (Банки и Нефтегаз):**
+       * *Запрос:* «Найди договор, кто в 2021 году выполнял пуско-наладочные в Уренгое, кроме местных компаний» или «Покажи договоры 2023 года, где компании было не менее 5 лет на дату заключения».
+       * *Как решает MX-Memory:* Связывает «пуско-наладочные» и «ПНР», по коду ИНН отсеивает местные фирмы региона (`89`) и математически вычисляет возраст компании на дату сделки.
     """, unsafe_allow_html=True)
+
 
 
 tab_user, tab_chrono, tab_pro = st.tabs([
@@ -137,11 +141,116 @@ tab_user, tab_chrono, tab_pro = st.tabs([
 
 
 with tab_user:
-    q_main = st.text_area(
-        "Что нужно найти в документах, таблицах или на дисках?",
-        height=92,
-        placeholder="Примеры запросов: дата и номер договора, сроки оплаты и отгрузки, тарифы и сметы (Excel), найти фото, видео или папку..."
-    )
+    if "file_blobs" not in st.session_state:
+        st.session_state["file_blobs"] = {}
+    if "mx_doc_editor" not in st.session_state:
+        st.session_state["mx_doc_editor"] = ""
+    if "mx_doc_warnings" not in st.session_state:
+        st.session_state["mx_doc_warnings"] = []
+
+    col_left, col_right = st.columns([1.05, 1.25], gap="medium")
+
+    with col_left:
+        st.markdown("**1. Запрос или задача (текстом или голосом)**")
+        st.components.v1.html("""
+        <div style="display:flex; align-items:center; gap:8px; font-family:sans-serif;">
+          <button id="mx-mic-btn" type="button" style="background:#FFF; border:1px solid #D97757; color:#D97757; border-radius:8px; padding:5px 11px; font-size:12.5px; font-weight:700; cursor:pointer;">Голосовой ввод (Микрофон)</button>
+          <span id="mx-mic-stat" style="font-size:12px; color:#5E5D59;">Нажмите и продиктуйте запрос</span>
+        </div>
+        <script>
+          const btn = document.getElementById('mx-mic-btn'), stat = document.getElementById('mx-mic-stat');
+          const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+          if (!SR) { stat.textContent = 'Доступно в Chrome / Яндекс Браузере'; btn.disabled = true; }
+          else {
+            const rec = new SR(); rec.lang = 'ru-RU';
+            btn.onclick = () => { rec.start(); stat.textContent = 'Слушаю...'; };
+            rec.onresult = (e) => {
+              const ta = window.parent.document.querySelectorAll('textarea')[0];
+              if (ta) { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(ta, (ta.value ? ta.value + ' ' : '') + e.results[0][0].transcript); ta.dispatchEvent(new Event('input', { bubbles: true })); }
+              stat.textContent = 'Готово';
+            };
+          }
+        </script>
+        """, height=40)
+
+        q_main = st.text_area("Окно ввода задачи:", height=220, label_visibility="collapsed", placeholder="Введите или надиктуйте задачу (договор, судебная позиция, поиск по файлам)...")
+        b_run, b_clr = st.columns([3, 1])
+        if b_run.button("Сформировать / Найти", type="primary", use_container_width=True) and q_main.strip():
+            res_doc = mem.draft_or_audit_document(q_main, user_id=user_id)
+            st.session_state["mx_doc_editor"] = res_doc["text"]
+            st.session_state["mx_doc_warnings"] = res_doc["warnings"]
+            st.rerun()
+        if b_clr.button("Очистить", use_container_width=True):
+            mem.clear_user_data(user_id)
+            st.session_state["file_blobs"] = {}
+            st.session_state["mx_doc_editor"] = ""
+            st.session_state["mx_doc_warnings"] = []
+            st.rerun()
+
+        with st.expander("Мои реквизиты (автоподстановка в договоры)", expanded=False):
+            cur_p = mem.get_company_profile(user_id)
+            p_org = st.text_input("Организация / ИП:", value=cur_p.get("org_name", ""))
+            rc1, rc2, rc3 = st.columns(3)
+            p_inn, p_kpp, p_ogrn = rc1.text_input("ИНН:", value=cur_p.get("inn", "")), rc2.text_input("КПП:", value=cur_p.get("kpp", "")), rc3.text_input("ОГРН:", value=cur_p.get("ogrn", ""))
+            p_addr = st.text_input("Юр. адрес:", value=cur_p.get("legal_address", ""))
+            rb1, rb2 = st.columns(2)
+            p_bank, p_bik = rb1.text_input("Банк:", value=cur_p.get("bank_name", "")), rb2.text_input("БИК:", value=cur_p.get("bik", ""))
+            rs1, rs2 = st.columns(2)
+            p_rs, p_ks = rs1.text_input("Р/с:", value=cur_p.get("rs", "")), rs2.text_input("К/с:", value=cur_p.get("ks", ""))
+            rd1, rd2 = st.columns(2)
+            p_dir, p_bas = rd1.text_input("ФИО руководителя:", value=cur_p.get("director_fio", "")), rd2.text_input("Основание:", value=cur_p.get("authority_basis", "Устава"))
+            if st.button("Сохранить реквизиты", type="primary", use_container_width=True):
+                v_errs = mem.save_company_profile(user_id, {"org_name": p_org, "inn": p_inn, "kpp": p_kpp, "ogrn": p_ogrn, "legal_address": p_addr, "bank_name": p_bank, "bik": p_bik, "rs": p_rs, "ks": p_ks, "director_fio": p_dir, "authority_basis": p_bas})
+                st.error("; ".join(v_errs)) if v_errs else st.success("Реквизиты проверены и сохранены!")
+
+    with col_right:
+        st.markdown("**2. Результат и редактор документа (с подсветкой рисков)**")
+        for w_item in st.session_state.get("mx_doc_warnings", []):
+            bg_c = "#FEE2E2" if w_item.get("level") == "red" else "#FEF3C7"
+            bd_c = "#C62828" if w_item.get("level") == "red" else "#D97706"
+            st.markdown(f"<div style='background:{bg_c}; border-left:4px solid {bd_c}; border-radius:8px; padding:7px 11px; margin-bottom:6px; font-size:12.5px;'><b>{w_item.get('title','')}:</b> {w_item.get('detail','')}</div>", unsafe_allow_html=True)
+
+        edited_doc = st.text_area("Редактор документа:", value=st.session_state.get("mx_doc_editor", ""), height=320, label_visibility="collapsed", placeholder="Здесь появится готовый документ или отчёт. Вы можете свободно редактировать любой абзац...")
+        st.session_state["mx_doc_editor"] = edited_doc
+
+        if edited_doc.strip():
+            docx_bytes = mem.build_docx_with_logo(edited_doc)
+            b1, b2, b3, b4 = st.columns(4)
+            b1.download_button("Скачать .DOCX", data=docx_bytes, file_name=f"MX_Memory_{datetime.now().strftime('%Y%m%d_%H%M')}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", type="primary", use_container_width=True)
+            if b2.button("Сохранить в Загрузки", use_container_width=True):
+                dl_dir = os.path.join(os.path.expanduser("~"), "Downloads")
+                out_p = os.path.join(dl_dir if os.path.isdir(dl_dir) else os.getcwd(), f"MX_Memory_{datetime.now().strftime('%Y%m%d_%H%M%S')}.docx")
+                with open(out_p, "wb") as f_out:
+                    f_out.write(docx_bytes)
+                st.success(f"Сохранено: {out_p}")
+            if b3.button("Поделиться", use_container_width=True):
+                st.session_state["show_share_box"] = not st.session_state.get("show_share_box", False)
+            print_html = f"<!DOCTYPE html><html lang='ru'><head><meta charset='UTF-8'><style>body{{font-family:Arial;padding:24px;}}.hdr{{text-align:right;font-size:10px;color:#5E5D59;border-bottom:1px solid #DDD;margin-bottom:14px;}}pre{{white-space:pre-wrap;font-family:Arial;font-size:13px;}}</style></head><body onload='window.print()'><div class='hdr'>MX-Memory • Детерминированный аудит РФ (ФИПС № 2026600164)</div><pre>{edited_doc}</pre></body></html>"
+            b4.download_button("Печать / PDF", data=print_html.encode("utf-8"), file_name="MX_Memory_Print.html", mime="text/html", use_container_width=True)
+            if st.session_state.get("show_share_box"):
+                st.code(edited_doc, language=None)
+
+    with st.expander("Подключить папку на диске или загрузить файлы (Word, Excel, PDF, фото, видео)", expanded=False):
+        cd1, cd2 = st.columns(2)
+        disk_p = cd1.text_input("Путь к папке на диске:", value=os.getcwd())
+        if cd1.button("Просканировать папку", use_container_width=True):
+            st_s = mem.scan_local_directory(disk_p.strip(), user_id=user_id)
+            st.success(f"Найдено: документов {st_s['docs']}, медиа {st_s['media']}, папок {st_s['folders']}.") if sum(st_s.values()) else st.warning("Папка пуста или недоступна из облака.")
+        up_f = cd2.file_uploader("Файлы:", type=["docx", "xlsx", "pdf", "txt", "csv", "jpg", "jpeg", "png", "mp4", "mov"], accept_multiple_files=True, label_visibility="collapsed")
+        if up_f and cd2.button("Добавить в базу", type="primary", use_container_width=True):
+            for f in up_f:
+                rb = f.getvalue()
+                st.session_state["file_blobs"][f.name] = rb
+                if f.name.lower().endswith((".docx", ".xlsx", ".pdf", ".txt", ".csv")):
+                    mem.register_media_or_folder(user_id, f.name, f"Загружено/{f.name}", "Документ", len(rb)/1024.0)
+                    txt_e = mem.extract_any_text(f, file_name=f.name)
+                    if txt_e.strip():
+                        mem.add(txt_e, user_id=user_id, doc_name=f.name)
+                else:
+                    mem.register_media_or_folder(user_id, f.name, f"Загружено/{f.name}", "Медиа", len(rb)/1024.0)
+            st.success(f"Добавлено файлов: {len(up_f)}")
+
+
     b_find, b_clr = st.columns([3, 1])
     with b_clr:
         if st.button("Очистить всё", use_container_width=True):
