@@ -3,6 +3,7 @@ import os
 import re
 import json
 import shutil
+import hmac
 import sqlite3
 import hashlib
 import urllib.request
@@ -850,6 +851,65 @@ class MXMemory:
         buf = io.BytesIO()
         doc.save(buf)
         return buf.getvalue()
+
+    _LIC_SECRET = b"MXPro50_FIPS_2026600164_Ufa_RF_Secret_Key"
+
+    @staticmethod
+    def get_hardware_id() -> str:
+        import uuid
+        raw = f"{uuid.getnode()}-{os.name}".encode("utf-8")
+        return "HW-" + hashlib.sha256(raw).hexdigest()[:8].upper()
+
+    @classmethod
+    def generate_license_key(cls, client_name: str, valid_until: str = "2027-12-31", hw_lock: str = "ANY") -> str:
+        clean_c = re.sub(r'[^A-Za-z0-9А-Яа-я]', '', client_name or "CLIENT")[:12].upper() or "CLIENT"
+        payload = f"{clean_c}|{valid_until}|{hw_lock}"
+        sig = hmac.new(cls._LIC_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()[:10].upper()
+        return f"MXPRO-{clean_c}-{valid_until.replace('-', '')}-{hw_lock}-{sig}"
+
+    @classmethod
+    def verify_license_key(cls, key_str: str) -> Dict[str, Any]:
+        parts = (key_str or "").strip().upper().split("-")
+        if len(parts) != 5 or parts[0] != "MXPRO":
+            return {"valid": False, "msg": "Неверный формат ключа."}
+        _, client_c, dt_c, hw_c, sig_c = parts
+        if len(dt_c) != 8 or not dt_c.isdigit():
+            return {"valid": False, "msg": "Ошибка даты в ключе."}
+        valid_until = f"{dt_c[:4]}-{dt_c[4:6]}-{dt_c[6:8]}"
+        if hw_c != "ANY" and hw_c != cls.get_hardware_id():
+            return {"valid": False, "msg": f"Ключ привязан к другому серверу ({hw_c})."}
+        if datetime.now().strftime("%Y-%m-%d") > valid_until:
+            return {"valid": False, "msg": f"Срок действия лицензии истёк ({valid_until})."}
+        expected = hmac.new(cls._LIC_SECRET, f"{client_c}|{valid_until}|{hw_c}".encode("utf-8"), hashlib.sha256).hexdigest()[:10].upper()
+        if not hmac.compare_digest(sig_c, expected):
+            return {"valid": False, "msg": "Недействительная цифровая подпись ключа."}
+        return {"valid": True, "client": client_c, "valid_until": valid_until, "msg": f"Лицензия активна ({client_c}, до {valid_until})"}
+
+    def check_trial_and_license(self, user_id: str, consume: bool = False) -> Dict[str, Any]:
+        row = self.conn.execute("SELECT payload_json FROM normative_cache WHERE cache_key=?", (f"lic_{user_id}",)).fetchone()
+        st = json.loads(row[0]) if row else {"used": 0, "key": ""}
+        lic_info = self.verify_license_key(st.get("key", ""))
+        if lic_info["valid"]:
+            return {"allowed": True, "licensed": True, "left": 999999, "status": lic_info["msg"]}
+        used = int(st.get("used", 0))
+        if consume and used < 7:
+            used += 1
+            st["used"] = used
+            self.conn.execute("INSERT OR REPLACE INTO normative_cache (cache_key, payload_json, updated_at) VALUES (?, ?, ?)", (f"lic_{user_id}", json.dumps(st, ensure_ascii=False), datetime.now().strftime("%d.%m.%Y %H:%M")))
+            self.conn.commit()
+        left = max(0, 7 - used)
+        return {"allowed": used < 7 or (consume and used <= 7), "licensed": False, "left": left, "status": f"Демо-режим: осталось {left} из 7 бесплатных проверок"}
+
+    def activate_license_key(self, user_id: str, key_str: str) -> Dict[str, Any]:
+        res = self.verify_license_key(key_str)
+        if res["valid"]:
+            row = self.conn.execute("SELECT payload_json FROM normative_cache WHERE cache_key=?", (f"lic_{user_id}",)).fetchone()
+            st = json.loads(row[0]) if row else {"used": 0, "key": ""}
+            st["key"] = key_str.strip().upper()
+            self.conn.execute("INSERT OR REPLACE INTO normative_cache (cache_key, payload_json, updated_at) VALUES (?, ?, ?)", (f"lic_{user_id}", json.dumps(st, ensure_ascii=False), datetime.now().strftime("%d.%m.%Y %H:%M")))
+            self.conn.commit()
+        return res
+
 
 
     _RISK_MATRIX = [
