@@ -1,6 +1,6 @@
 import os
 import uuid 
-import json
+import json 
 import hashlib
 from datetime import datetime
 import streamlit as st
@@ -217,15 +217,22 @@ with tab_user:
         </script>
         """, height=44)
         rst_v = st.session_state.get("mx_reset_ver", 0)
-        q_main = st.text_area("Окно ввода задачи:", height=220, key=f"q_in_{rst_v}", label_visibility="collapsed", placeholder="Введите задачу: проверить договор на риски, сравнить две редакции ТЗ, разобрать квинтуплеты или составить проект...")
+        q_main = st.text_area("1. Введите запрос:", height=105, key=f"q_in_{rst_v}", placeholder="Например: Проверь договор на риски / Составь проект поставки / Сравни редакции...")
+        st.markdown('<div style="border-top:1px dashed #D5D2C8; margin:6px 0 8px 0; text-align:center;"><span style="background:#FAF9F5; padding:0 8px; font-size:11.5px; color:#6E6D68;">Материал для анализа (перетащите файл или вставьте текст ниже)</span></div>', unsafe_allow_html=True)
+        f_inline = st.file_uploader("Перетащите файл (.docx, .pdf, .xlsx, .txt):", type=["docx", "pdf", "xlsx", "txt"], key=f"f_in_{rst_v}", label_visibility="collapsed")
+        q_body = st.text_area("Вставьте текст документа вручную:", height=115, key=f"q_body_{rst_v}", label_visibility="collapsed", placeholder="Или вставьте сюда скопированный текст договора, спецификации ТЗ или абзаца для проверки...")
         b_run, b_clr = st.columns([3, 1])
-        if b_run.button("Сформировать / Найти", type="primary", use_container_width=True) and q_main.strip():
-            res_doc = mem.draft_or_audit_document(q_main, user_id=user_id)
-            st.session_state["mx_doc_editor"] = res_doc["text"]
-            st.session_state["mx_doc_warnings"] = res_doc["warnings"]
-            if res_doc.get("findings"):
-                st.session_state["mx_audit_findings"] = res_doc["findings"]
-            st.rerun()
+        if b_run.button("Сформировать / Найти", type="primary", use_container_width=True):
+            file_txt = mem.extract_any_text(f_inline, file_name=f_inline.name) if f_inline else ""
+            attached_material = "\n".join(x for x in (file_txt.strip(), q_body.strip()) if x)
+            full_prompt = f"{q_main.strip()}:\n{attached_material}" if (q_main.strip() and attached_material) else (q_main.strip() or f"Проверь документ на риски:\n{attached_material}")
+            if full_prompt.strip() and attached_material or q_main.strip():
+                res_doc = mem.draft_or_audit_document(full_prompt, user_id=user_id)
+                st.session_state["mx_doc_editor"] = res_doc["text"]
+                st.session_state["mx_doc_warnings"] = res_doc["warnings"]
+                if res_doc.get("findings"):
+                    st.session_state["mx_audit_findings"] = res_doc["findings"]
+                st.rerun()
         if b_clr.button("Очистить", use_container_width=True):
             mem.clear_user_data(user_id)
             st.session_state["file_blobs"] = {}
@@ -234,6 +241,7 @@ with tab_user:
             st.session_state["mx_audit_findings"] = []
             st.session_state["mx_reset_ver"] = rst_v + 1
             st.rerun()
+
 
 
         with st.expander("Мои реквизиты (автоподстановка в договоры)", expanded=False):
