@@ -180,39 +180,43 @@ with tab_user:
         st.markdown("**1. Запрос или задача (текстом или голосом)**")
         st.components.v1.html("""
         <div style="display:flex; align-items:center; gap:8px; font-family:sans-serif;">
-          <button id="mx-mic-btn" type="button" title="Голосовой ввод" style="display:inline-flex; align-items:center; gap:6px; background:#FFF; border:1px solid #D97757; color:#D97757; border-radius:8px; padding:5px 11px; font-size:12.5px; font-weight:700; cursor:pointer;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>Голосовой ввод</button>
-          <span id="mx-mic-stat" style="font-size:12px; color:#5E5D59;">Нажмите на значок и продиктуйте запрос</span>
+          <button id="mx-mic-btn" type="button" title="Диктовать запрос" style="display:inline-flex; align-items:center; justify-content:center; width:34px; height:32px; background:#FFF; border:1px solid #D97757; border-radius:8px; cursor:pointer;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg></button>
+          <span id="mx-mic-stat" style="font-size:12px; color:#5E5D59;"></span>
         </div>
-
         <script>
           const btn = document.getElementById('mx-mic-btn'), stat = document.getElementById('mx-mic-stat');
           const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-          if (!SR) { stat.textContent = 'Доступно в Chrome / Яндекс Браузере'; btn.disabled = true; }
+          if (!SR) { btn.disabled = true; btn.style.opacity = '0.45'; }
           else {
             const rec = new SR(); rec.lang = 'ru-RU';
             btn.onclick = () => { rec.start(); stat.textContent = 'Слушаю...'; };
             rec.onresult = (e) => {
               const ta = window.parent.document.querySelectorAll('textarea')[0];
               if (ta) { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(ta, (ta.value ? ta.value + ' ' : '') + e.results[0][0].transcript); ta.dispatchEvent(new Event('input', { bubbles: true })); }
-              stat.textContent = 'Готово';
+              stat.textContent = '';
             };
           }
         </script>
-        """, height=40)
-
-        q_main = st.text_area("Окно ввода задачи:", height=220, label_visibility="collapsed", placeholder="Введите или надиктуйте задачу (договор, судебная позиция, поиск по файлам)...")
+        """, height=38)
+        rst_v = st.session_state.get("mx_reset_ver", 0)
+        q_main = st.text_area("Окно ввода задачи:", height=220, key=f"q_in_{rst_v}", label_visibility="collapsed", placeholder="Введите задачу: проверить договор на риски, сравнить две редакции ТЗ, разобрать квинтуплеты или составить проект...")
         b_run, b_clr = st.columns([3, 1])
         if b_run.button("Сформировать / Найти", type="primary", use_container_width=True) and q_main.strip():
             res_doc = mem.draft_or_audit_document(q_main, user_id=user_id)
             st.session_state["mx_doc_editor"] = res_doc["text"]
             st.session_state["mx_doc_warnings"] = res_doc["warnings"]
+            if res_doc.get("findings"):
+                st.session_state["mx_audit_findings"] = res_doc["findings"]
             st.rerun()
         if b_clr.button("Очистить", use_container_width=True):
             mem.clear_user_data(user_id)
             st.session_state["file_blobs"] = {}
             st.session_state["mx_doc_editor"] = ""
             st.session_state["mx_doc_warnings"] = []
+            st.session_state["mx_audit_findings"] = []
+            st.session_state["mx_reset_ver"] = rst_v + 1
             st.rerun()
+
 
         with st.expander("Мои реквизиты (автоподстановка в договоры)", expanded=False):
             cur_p = mem.get_company_profile(user_id)
@@ -270,7 +274,7 @@ with tab_user:
             bd_c = "#C62828" if w_item.get("level") == "red" else "#D97706"
             st.markdown(f"<div style='background:{bg_c}; border-left:4px solid {bd_c}; border-radius:8px; padding:7px 11px; margin-bottom:6px; font-size:12.5px;'><b>{w_item.get('title','')}:</b> {w_item.get('detail','')}</div>", unsafe_allow_html=True)
 
-        edited_doc = st.text_area("Редактор документа:", value=st.session_state.get("mx_doc_editor", ""), height=320, label_visibility="collapsed", placeholder="Здесь появится готовый документ или отчёт. Вы можете свободно редактировать любой абзац...")
+        edited_doc = st.text_area("Редактор документа:", value=st.session_state.get("mx_doc_editor", ""), height=320, key=f"ed_out_{rst_v}", label_visibility="collapsed", placeholder="Здесь появится готовый документ или отчёт. Вы можете свободно редактировать любой абзац...")
         st.session_state["mx_doc_editor"] = edited_doc
 
         if edited_doc.strip():
