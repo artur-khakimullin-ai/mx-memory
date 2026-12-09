@@ -191,8 +191,8 @@ with tab_user:
         st.session_state["mx_doc_editor"] = ""
     if "mx_doc_warnings" not in st.session_state:
         st.session_state["mx_doc_warnings"] = []
-with tab_user:
     lic_st = mem.check_trial_and_license(user_id, consume=False)
+
     lc1, lc2, lc3 = st.columns([2.2, 1.5, 0.8])
     lc1.info(f"**{lic_st['status']}** • ID контура: `{mem.get_hardware_id()}`")
     in_key = lc2.text_input("Ключ лицензии:", label_visibility="collapsed", placeholder="Введите ключ MXPRO-... для снятия лимита")
@@ -533,8 +533,15 @@ with tab_pro:
         if st.button("Отправить сообщение") and c_msg.strip():
             mem.add_chat_msg(user_id, signer_fio, access_role, c_msg, is_directive=c_dir)
             st.rerun()
-        if is_admin:
-            with st.expander("6. Генератор лицензионных ключей MX-Memory (Только для владельца)", expanded=False):
+    if is_adm:
+        with st.expander("6. Генератор лицензионных ключей MX-Memory (Только для владельца)", expanded=False):
+            g_cli = st.text_input("Организация-покупатель (латиница/кириллица без пробелов):", value="PETON")
+            g_dt = st.text_input("Действует до (ГГГГ-ММ-ДД):", value="2027-12-31")
+            g_hw = st.text_input("Привязка к ID оборудования (ANY — без привязки, или HW-...):", value="ANY")
+            if st.button("Сгенерировать ключ MXPRO"):
+                st.code(mem.generate_license_key(g_cli, g_dt, g_hw.strip().upper()))
+    with st.expander("5. Стресс-тест детерминированного ядра MXPro 5.0 (500 сценариев)", expanded=False):
+
                 g_cli = st.text_input("Организация-покупатель (латиница/кириллица без пробелов):", value="PETON")
                 g_dt = st.text_input("Действует до (ГГГГ-ММ-ДД):", value="2027-12-31")
                 g_hw = st.text_input("Привязка к ID оборудования (ANY — без привязки, или HW-...):", value="ANY")
