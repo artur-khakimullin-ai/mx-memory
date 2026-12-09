@@ -891,14 +891,37 @@ class MXMemory:
                 if (is_daily and val > 0.1) or annual > key_rate * 2:
                     findings.append({"clause": f"Предл. {idx}", "risk": "КРАСНЫЙ (Ст. 333 ГК РФ)", "quote": sent, "reason": f"Завышенная неустойка ({val}% -> {annual}% годовых при ставке ЦБ {key_rate}%).", "fix": "Снизить неустойку до 0,1% в день (не выше двукратной ставки ЦБ РФ)."})
 
+            d_sign = self._deontic_sign(s_low)
+            if ("54.1" in s_low or ("налогов" in s_low and "оговорк" in s_low)) and d_sign == -1:
+                findings.append({"clause": f"Предл. {idx}", "risk": "КРАСНЫЙ (Ст. 54.1 НК РФ Налоговый риск)", "quote": sent, "reason": f"Отказ или исключение налоговой оговорки (деонтический знак D={d_sign}).", "fix": "Включить налоговую оговорку о возмещении потерь по ст. 54.1 НК РФ и ст. 406.1 ГК РФ."})
+            if d_sign == 1 and re.search(r'(?:задержк|вина\s+заказчик|просрочк\w+\s+заказчик)', s_low) and any(w in s_low for w in ("пен", "штраф", "неустойк", "ответственност")):
+                findings.append({"clause": f"Предл. {idx}", "risk": "КРАСНЫЙ (Ст. 406 ГК РФ Ловушка вины)", "quote": sent, "reason": f"Двойное отрицание (D={d_sign}): санкции возлагаются при просрочке самого Заказчика.", "fix": "Освободить сторону от ответственности при встречной просрочке кредитора (ст. 406 ГК РФ)."})
             for inc_re, exc_re, r_lvl, r_why, r_fix in self._RISK_MATRIX:
+                if "54\\.1" in inc_re:
+                    continue
                 if re.search(inc_re, s_low) and not re.search(exc_re, s_low):
                     findings.append({"clause": f"Предл. {idx}", "risk": r_lvl, "quote": sent, "reason": r_why, "fix": r_fix})
         return findings
 
     @staticmethod
+    def _deontic_sign(clause_low: str) -> int:
+        tokens = re.findall(r'[а-яёa-z0-9\.]+', clause_low)
+        neg_w = {"не", "нет", "без", "исключая", "исключены", "исключается", "кроме", "отменяется", "утратившим", "отсутствует"}
+        rel_w = {"освобождает", "освобождается", "снимает", "исключает"}
+        imp_w = {"обязан", "уплачивает", "выплачивает", "применяется", "начисляется", "возмещает"}
+        n_neg, base = 0, 0
+        for t in tokens:
+            if t in neg_w:
+                n_neg += 1
+            elif t in imp_w:
+                base = 1
+            elif t in rel_w:
+                base = -1
+        return ((-1) ** n_neg) * (base if base != 0 else 1)
+
     @staticmethod
     def compare_contract_versions(orig_text: str, rev_text: str) -> List[Dict[str, str]]:
+
         import difflib
         s_orig, s_rev = _safe_split_sentences(orig_text or ""), _safe_split_sentences(rev_text or "")
         diffs = []
@@ -964,15 +987,26 @@ class MXMemory:
         headers = ["Пункт", "Редакция контрагента", "Выявленный риск и норма РФ", "Предлагаемая редакция"]
         for c_i, h_txt in enumerate(headers):
             tbl.rows[0].cells[c_i].text = h_txt
+        digest_src = []
         for item in findings:
             row = tbl.add_row().cells
-            row[0].text = item.get("clause", "")
-            row[1].text = item.get("quote") or item.get("new_text", "")
-            row[2].text = f"{item.get('risk', '')}: {item.get('reason') or item.get('old_text', '')}"
-            row[3].text = item.get("fix", "Исключить или привести в соответствие с ГК РФ.")
+            c0 = item.get("clause", "")
+            c1 = item.get("quote") or item.get("new_text", "")
+            c2 = f"{item.get('risk', '')}: {item.get('reason') or item.get('old_text', '')}"
+            c3 = item.get("fix", "Исключить или привести в соответствие с ГК РФ.")
+            row[0].text, row[1].text, row[2].text, row[3].text = c0, c1, c2, c3
+            digest_src.append(f"{c0}|{c1}|{c2}|{c3}")
+        doc_sha = self._sha256("\n".join(digest_src) or org)
+        for section in doc.sections:
+            fp = section.footer.paragraphs[0]
+            fp.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            frun = fp.add_run(f"Криптографический штамп целостности SHA-256: {doc_sha}")
+            frun.font.name = "Arial"
+            frun.font.size = Pt(8)
         buf = io.BytesIO()
         doc.save(buf)
         return buf.getvalue()
+
 
 
 
