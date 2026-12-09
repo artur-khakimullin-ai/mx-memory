@@ -16,10 +16,8 @@ from docx.shared import Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 import openpyxl
 from pypdf import PdfReader
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
-
 _MORPH = pymorphy3.MorphAnalyzer()
+
 
 @lru_cache(maxsize=32768)
 def _parse_word(w_low: str):
@@ -360,33 +358,8 @@ class MXMemory:
             if base_w in q_lemmas or any(s in q_lemmas for s in syns):
                 q_lemmas |= syns
         req_tokens = [_parse_word(w)[0] for w in re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{3,}', must_words.lower())]
-        q_norm_str = " ".join(q_lemmas) or full_q.lower()
-        cache_entry = self._vec_cache.get(user_id)
-        if not cache_entry or cache_entry["cnt"] != len(rows):
-            docs_norm = []
-            for r in rows:
-                p_info = passports.get(r[9], {})
-                extra = f"{p_info.get('doc_type','')} {p_info.get('place','')} {p_info.get('contractor','')} {p_info.get('signer','')} {p_info.get('year','')}"
-                hw = re.findall(r'[А-ЯЁа-яёA-Za-z0-9-]{3,}', f"{r[1]} {r[2]} {r[3]} {r[4] or ''} {r[5] or ''} {r[8]} {r[9] or ''} {extra}".lower())
-                docs_norm.append(" ".join(_parse_word(w)[0] for w in hw))
-            vec, mat = None, None
-            try:
-                vec = TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5))
-                mat = vec.fit_transform(docs_norm)
-            except Exception:
-                pass
-            cache_entry = {"cnt": len(rows), "docs_norm": docs_norm, "vec": vec, "mat": mat}
-            self._vec_cache[user_id] = cache_entry
-        docs_norm = cache_entry["docs_norm"]
-        vec_scores = [0.0] * len(rows)
-        if cache_entry["vec"] is not None and cache_entry["mat"] is not None:
-            try:
-                q_vec = cache_entry["vec"].transform([q_norm_str])
-                vec_scores = cosine_similarity(q_vec, cache_entry["mat"]).flatten().tolist()
-            except Exception:
-                pass
         scored = []
-        for idx, r in enumerate(rows):
+        for r in rows:
             if cond_filter == "Только с условиями (IF)" and not r[4]:
                 continue
             if cond_filter == "Только с исключениями (UNLESS)" and not r[5]:
@@ -404,18 +377,21 @@ class MXMemory:
                 continue
             if excl_local and p_inf.get("reg_code"):
                 q_low = full_q.lower()
-                is_local_firm = any(
-                    city_key in q_low and p_inf["reg_code"] in codes
-                    for city_key, codes in self._CITY_REGION_CODES.items()
-                )
-                if is_local_firm:
+                if any(city_key in q_low and p_inf["reg_code"] in codes for city_key, codes in self._CITY_REGION_CODES.items()):
                     continue
-            hl = set(docs_norm[idx].split())
-            if req_tokens and not all(rt in hl or rt in r[8].lower() for rt in req_tokens):
+            extra = f"{p_inf.get('doc_type','')} {p_inf.get('place','')} {p_inf.get('contractor','')} {p_inf.get('signer','')} {p_inf.get('year','')}"
+            raw_hay = f"{r[1]} {r[2]} {r[3]} {r[4] or ''} {r[5] or ''} {r[8]} {r[9] or ''} {extra}".lower()
+            hw = re.findall(r'[А-ЯЁа-яёA-Za-z0-9-]{3,}', raw_hay)
+            hl = {_parse_word(w)[0] for w in hw} | set(hw)
+            for abbr, full_t in self._extract_local_glossary(r[8]).items():
+                if abbr in hl or any(t in hl for t in full_t.split()):
+                    hl.add(abbr)
+                    hl.update(full_t.split())
+            if req_tokens and not all(rt in hl or rt in raw_hay for rt in req_tokens):
                 continue
             lex_score = len(q_lemmas & hl)
-            total_score = lex_score * 1.5 + vec_scores[idx] * 2.0
-            if lex_score > 0 or vec_scores[idx] >= 0.14:
+            if lex_score > 0:
+
                 meta_tag = ""
                 if p_inf:
                     amt_lbl = f"Сумма: {p_inf['amount']:,.0f} руб.".replace(",", " ") if p_inf.get("amount", 0.0) > 0 else ""
@@ -702,19 +678,23 @@ class MXMemory:
         return dict(zip(keys, row)) if row else {k: "" for k in keys}
 
     def sync_rf_norms(self, user_id: str = "default") -> Dict[str, Any]:
-        cbr_daily_url = "https://" + "www.cbr.ru/scripts/XML_daily.asp"
-        cbr_key_url = "https://" + "www.cbr.ru/DailyInfoWebServ/DailyInfo.asmx"
-        pravo_api_url = "https://" + "publication.pravo.gov.ru/api/Documents?Limit=10"
-        state = {"date": datetime.now().strftime("%d.%m.%Y %H:%M"), "key_rate": 21.0, "USD": 92.5, "EUR": 99.8, "CNY": 12.75, "fresh_npa": [], "online": False}
+        cbr_daily_url = "https://www.cbr.ru/scripts/XML_daily.asp"
+        cbr_key_url = "https://www.cbr.ru/DailyInfoWebServ/DailyInfo.asmx"
+        pravo_api_url = "https://publication.pravo.gov.ru/api/Documents?Limit=10"
+        state = {"date": datetime.now().strftime("%d.%m.%Y %H:%M"), "key_rate": 21.0, "USD": 92.5, "EUR": 99.8, "CNY": 12.75, "fresh_npa": [], "online": False, "ts": 0}
         prev = self.conn.execute("SELECT payload_json FROM normative_cache WHERE cache_key='rf_state'").fetchone()
         if prev:
             try:
                 state.update(json.loads(prev[0]))
             except Exception:
                 pass
+        now_ts = int(datetime.now().timestamp())
+        if now_ts - int(state.get("ts", 0)) < 14400 and state.get("online"):
+            return state
         try:
             req = urllib.request.Request(cbr_daily_url, headers={"User-Agent": "MX-Memory/5.0"})
-            root = ET.fromstring(urllib.request.urlopen(req, timeout=6).read())
+            root = ET.fromstring(urllib.request.urlopen(req, timeout=2.5).read())
+
             for val in root.findall("Valute"):
                 code = val.findtext("CharCode") or ""
                 if code in ("USD", "EUR", "CNY"):
@@ -752,6 +732,7 @@ class MXMemory:
                 "ТК ЕАЭС, Инкотермс 2020 (DDP), 275-ФЗ (ГОЗ) и Инструкция ЦБ РФ № 181-И: при импорте на условиях DDP пошлина, НДС, утильсбор и ЭПТС оплачиваются продавцом; контракты от 3 млн руб. ставятся на валютный учёт; по ГОЗ обязателен отдельный банковский счёт (ОБС)."
             )
             self.add(core_laws, user_id=user_id, doc_name=law_doc)
+        state["ts"] = now_ts
         self.conn.execute("INSERT OR REPLACE INTO normative_cache (cache_key, payload_json, updated_at) VALUES ('rf_state', ?, ?)", (json.dumps(state, ensure_ascii=False), state["date"]))
         self.conn.commit()
         return state
@@ -820,23 +801,27 @@ class MXMemory:
 
 
     @staticmethod
-    def build_docx_with_logo(doc_text: str, doc_title: str = "Документ MX-Memory") -> bytes:
+    def _new_branded_docx(subtitle: str = "Детерминированный аудит РФ") -> Document:
         doc = Document()
         for section in doc.sections:
-            header = section.header
-            hp = header.paragraphs[0]
+            hp = section.header.paragraphs[0]
             hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-            hrun = hp.add_run("MX-Memory • Детерминированный аудит РФ (ФИПС № 2026600164)")
+            hrun = hp.add_run(f"MX-Memory • {subtitle} (ФИПС № 2026600164)")
             hrun.font.name = "Arial"
             hrun.font.size = Pt(8)
+        return doc
+
+    @classmethod
+    def build_docx_with_logo(cls, doc_text: str, doc_title: str = "Документ MX-Memory") -> bytes:
+        doc = cls._new_branded_docx("Детерминированный аудит РФ")
         for line in (doc_text or "").splitlines():
-            p = doc.add_paragraph()
-            run = p.add_run(line)
+            run = doc.add_paragraph().add_run(line)
             run.font.name = "Arial"
             run.font.size = Pt(11)
         buf = io.BytesIO()
         doc.save(buf)
         return buf.getvalue()
+
 
     _RISK_MATRIX = [
         (r'аванс', r'банковск\w+\s+гарант', "КРАСНЫЙ (Риск невозврата аванса)", "Авансирование без безотзывной банковской гарантии (БГ).", "Добавить условие о предоставлении БГ на сумму аванса до его перечисления."),
