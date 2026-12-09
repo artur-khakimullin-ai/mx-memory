@@ -221,8 +221,41 @@ with tab_user:
             if st.button("Сохранить реквизиты", type="primary", use_container_width=True):
                 v_errs = mem.save_company_profile(user_id, {"org_name": p_org, "inn": p_inn, "kpp": p_kpp, "ogrn": p_ogrn, "legal_address": p_addr, "bank_name": p_bank, "bik": p_bik, "rs": p_rs, "ks": p_ks, "director_fio": p_dir, "authority_basis": p_bas})
                 st.error("; ".join(v_errs)) if v_errs else st.success("Реквизиты проверены и сохранены!")
-
+        with st.expander("Аудит пеней, рисков и сравнение 2 редакций (Протокол разногласий)", expanded=False):
+            f_rev = st.file_uploader("Загрузите договор контрагента (.docx / .pdf / .txt):", type=["docx", "pdf", "txt"], key="f_aud_rev")
+            f_orig = st.file_uploader("Исходный договор (необязательно — для сравнения 2 редакций):", type=["docx", "pdf", "txt"], key="f_aud_orig")
+            if st.button("Проверить риски / Сравнить редакции", use_container_width=True):
+                rev_txt = mem.extract_any_text(f_rev, file_name=f_rev.name) if f_rev else st.session_state.get("mx_doc_editor", "")
+                if not rev_txt.strip():
+                    st.warning("Загрузите файл контрагента или вставьте текст договора в редактор справа.")
+                else:
+                    findings = mem.audit_sanctions_and_risks(rev_txt, user_id=user_id)
+                    if f_orig:
+                        orig_txt = mem.extract_any_text(f_orig, file_name=f_orig.name)
+                        diffs = mem.compare_contract_versions(orig_txt, rev_txt)
+                        for d in diffs:
+                            findings.append({"clause": d["clause"], "risk": d["risk"], "quote": d["new_text"], "reason": f"Было: {d['old_text']}", "fix": "Вернуть исходную редакцию."})
+                    st.session_state["mx_audit_findings"] = findings
+                    rep_lines = [f"ОТЧЁТ АУДИТА И СРАВНЕНИЯ РЕДАКЦИЙ ({datetime.now().strftime('%d.%m.%Y %H:%M')})\n"]
+                    for it in findings:
+                        rep_lines.append(f"• {it['clause']} [{it['risk']}]: {it['quote']}\n  Вывод: {it['reason']}\n  Рекомендация: {it['fix']}\n")
+                    if not findings:
+                        rep_lines.append("Завышенных пеней, односторонних отказов и скрытых правок не выявлено.")
+                    st.session_state["mx_doc_editor"] = "\n".join(rep_lines)
+                    st.session_state["mx_doc_warnings"] = [{"level": "red" if "КРАСН" in x["risk"] or "КРИТИЧ" in x["risk"] else "amber", "title": f"{x['clause']} • {x['risk']}", "detail": x["reason"]} for x in findings]
+                    st.rerun()
+            if st.session_state.get("mx_audit_findings"):
+                prot_bytes = mem.build_disagreement_protocol_docx(st.session_state["mx_audit_findings"], user_id=user_id)
+                st.download_button(
+                    "Скачать Протокол разногласий (.DOCX)",
+                    data=prot_bytes,
+                    file_name=f"Protokol_Raznoglasiy_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    type="primary",
+                    use_container_width=True
+                )
     with col_right:
+
         st.markdown("**2. Результат и редактор документа (с подсветкой рисков)**")
         for w_item in st.session_state.get("mx_doc_warnings", []):
             bg_c = "#FEE2E2" if w_item.get("level") == "red" else "#FEF3C7"
