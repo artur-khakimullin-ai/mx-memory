@@ -766,7 +766,7 @@ class MXMemory:
             f"ОГРН {prof.get('ogrn') or '_____________'}\n"
             f"Адрес: {prof.get('legal_address') or '____________________'}\n"
             f"Р/с {prof.get('rs') or '____________________'} в {prof.get('bank_name') or '________________'}\n"
-            f"БИК {prof.get('bik') or '_________'} / К/с {prof.get('ks') or '____________________'}\n"
+            f"БИК {prof.get('bik') or '_________'} / К/с {prof.get('ks') or '____________________'}\n" 
             f"Руководитель: {dir_fio} (на основании {basis})"
         )
         if not prof.get("org_name"):
@@ -867,6 +867,85 @@ class MXMemory:
         buf = io.BytesIO()
         doc.save(buf)
         return buf.getvalue()
+
+    def audit_sanctions_and_risks(self, text: str, user_id: str = "default") -> List[Dict[str, str]]:
+        rf_row = self.conn.execute("SELECT payload_json FROM normative_cache WHERE cache_key='rf_state'").fetchone()
+        key_rate = json.loads(rf_row[0]).get("key_rate", 21.0) if rf_row else 21.0
+        findings = []
+        for idx, sent in enumerate(_safe_split_sentences(text or ""), 1):
+            s_low = sent.lower()
+            pct_m = re.search(r'(\d+(?:[.,]\d+)?)\s*%\s*(?:за\s+каждый\s+день|в\s+день|ежедневно)?', s_low)
+            if any(w in s_low for w in ("пен", "неустойк", "штраф", "просрочк")):
+                if pct_m:
+                    val = float(pct_m.group(1).replace(",", "."))
+                    is_daily = any(d in s_low for d in ("день", "ежеднев"))
+                    annual = round(val * 365, 1) if is_daily else val
+                    if is_daily and val > 0.1 or annual > key_rate * 2:
+                        findings.append({"clause": f"Предл. {idx}", "risk": "КРАСНЫЙ (ст. 333 ГК РФ)", "quote": sent, "reason": f"Завышенная неустойка ({val}% -> {annual}% годовых при ставке ЦБ {key_rate}%).", "fix": "Снизить неустойку до 0,1% в день (не более двукратной ключевой ставки ЦБ РФ)."})
+                    else:
+                        findings.append({"clause": f"Предл. {idx}", "risk": "НОРМА (ст. 330 ГК РФ)", "quote": sent, "reason": f"Размер санкции ({val}%) в пределах делового оборота.", "fix": "Оставить без изменений или сделать зеркальной для обеих сторон."})
+            if "односторон" in s_low and any(w in s_low for w in ("отказ", "расторж", "изменен")):
+                findings.append({"clause": f"Предл. {idx}", "risk": "ЖЁЛТЫЙ (ст. 310 ГК РФ)", "quote": sent, "reason": "Право на односторонний отказ или изменение условий.", "fix": "Уточнить симметричное право второй стороны и срок уведомления (не менее 15 дней)."})
+            if "филиал" in s_low and "доверенност" not in s_low:
+                findings.append({"clause": f"Предл. {idx}", "risk": "КРАСНЫЙ (ст. 55, 183 ГК РФ)", "quote": sent, "reason": "Упомянут филиал без реквизитов доверенности руководителя.", "fix": "Вписать номер, дату и срок действия доверенности от юридического лица."})
+            if any(w in s_low for w in ("подсудн", "арбитражн", "по месту нахождения")):
+                findings.append({"clause": f"Предл. {idx}", "risk": "ЖЁЛТЫЙ (ст. 35, 37 АПК РФ)", "quote": sent, "reason": "Договорная подсудность споров.", "fix": "Указать Арбитражный суд по месту нахождения вашей организации."})
+        return findings
+
+    @staticmethod
+    def compare_contract_versions(orig_text: str, rev_text: str) -> List[Dict[str, str]]:
+        import difflib
+        s_orig = _safe_split_sentences(orig_text or "")
+        s_rev = _safe_split_sentences(rev_text or "")
+        matcher = difflib.SequenceMatcher(None, s_orig, s_rev)
+        diffs = []
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            if tag == "equal":
+                continue
+            old_part = " ".join(s_orig[i1:i2]).strip()
+            new_part = " ".join(s_rev[j1:j2]).strip()
+            combined = (old_part + " " + new_part).lower()
+            crit = any(k in combined for k in ("%", "руб", "срок", "дн", "штраф", "пен", "неустойк", "кроме", "исключен", "подсудн", "односторон"))
+            diffs.append({
+                "clause": f"Абзац {j1 + 1}",
+                "risk": "КРИТИЧЕСКАЯ ПРАВКА" if crit else "ИЗМЕНЕНИЕ ТЕКСТА",
+                "old_text": old_part or "[Отсутствовало в исходной версии]",
+                "new_text": new_part or "[Удалено контрагентом]"
+            })
+        return diffs
+
+    def build_disagreement_protocol_docx(self, findings: List[Dict[str, str]], user_id: str = "default") -> bytes:
+        doc = Document()
+        for section in doc.sections:
+            hp = section.header.paragraphs[0]
+            hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            hrun = hp.add_run("MX-Memory • Протокол разногласий (ФИПС № 2026600164)")
+            hrun.font.name = "Arial"
+            hrun.font.size = Pt(8)
+        prof = self.get_company_profile(user_id)
+        org = prof.get("org_name") or "Заказчик / Покупатель"
+        p_head = doc.add_paragraph()
+        r_h = p_head.add_run(f"ПРОТОКОЛ РАЗНОГЛАСИЙ\nк проекту договора ({org} • {datetime.now().strftime('%d.%m.%Y')})")
+        r_h.bold = True
+        r_h.font.name = "Arial"
+        r_h.font.size = Pt(12)
+        tbl = doc.add_table(rows=1, cols=4)
+        tbl.style = "Table Grid"
+        headers = ["Пункт", "Редакция контрагента", "Выявленный риск и норма РФ", "Предлагаемая редакция"]
+        for c_i, h_txt in enumerate(headers):
+            tbl.rows[0].cells[c_i].text = h_txt
+        for item in findings:
+            row = tbl.add_row().cells
+            row[0].text = item.get("clause", "")
+            row[1].text = item.get("quote") or item.get("new_text", "")
+            row[2].text = f"{item.get('risk', '')}: {item.get('reason') or item.get('old_text', '')}"
+            row[3].text = item.get("fix", "Исключить или привести в соответствие с ГК РФ.")
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+
+
 
 
 
