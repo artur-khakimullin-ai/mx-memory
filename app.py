@@ -534,17 +534,8 @@ with tab_pro:
         if st.button("Отправить сообщение") and c_msg.strip():
             mem.add_chat_msg(user_id, signer_fio, access_role, c_msg, is_directive=c_dir)
             st.rerun()
-    if is_adm:
-    if is_adm:
-        with st.expander("6. Генератор лицензионных ключей MX-Memory (Только для владельца)", expanded=False):
-            g_cli = st.text_input("Организация-покупатель (латиница/кириллица без пробелов):", value="PETON")
-            g_dt = st.text_input("Действует до (ГГГГ-ММ-ДД):", value="2027-12-31")
-            g_hw = st.text_input("Привязка к ID оборудования (ANY — без привязки, или HW-...):", value="ANY")
-            if st.button("Сгенерировать ключ MXPRO"):
-                st.code(mem.generate_license_key(g_cli, g_dt, g_hw.strip().upper()))
     with st.expander("5. Стресс-тест детерминированного ядра MXPro 5.0 (500 сценариев)", expanded=False):
         if st.button("Запустить стресс-тест ядра MXPro 5.0 (500 комбинированных ловушек)", type="primary", use_container_width=True):
-
             mc = mem.run_core_stress_test(500)
             c_mc1, c_mc2, c_mc3 = st.columns(3)
             c_mc1.metric("Пройдено сценариев", f"{mc['passed']} / {mc['total']}")
@@ -554,6 +545,14 @@ with tab_pro:
                 st.warning("Выявленные провисания: " + "; ".join(f"{k} ({v} сбоев)" for k, v in mc["weak_spots"].items()))
             else:
                 st.success("Сбоев и провисаний не выявлено: все 500 инженерных, финансовых и юридических ловушек отработаны на 100%.")
+    if is_adm:
+        with st.expander("6. Генератор лицензионных ключей MX-Memory (Только для владельца)", expanded=False):
+            g_cli = st.text_input("Организация-покупатель (латиница/кириллица без пробелов):", value="PETON")
+            g_dt = st.text_input("Действует до (ГГГГ-ММ-ДД):", value="2027-12-31")
+            g_hw = st.text_input("Привязка к ID оборудования (ANY — без привязки, или HW-...):", value="ANY")
+            if st.button("Сгенерировать ключ MXPRO"):
+                st.code(mem.generate_license_key(g_cli, g_dt, g_hw.strip().upper()))
+
     if hist:
 
         st.divider()
