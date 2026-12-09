@@ -108,9 +108,12 @@ st.markdown(f"""
 """, unsafe_allow_html=True)
 
 if st.button("Обновить базу РФ (ЦБ РФ • Кодексы ГК/ГПК/АПК/ЖК • Позиции ВС/КС РФ)", use_container_width=True):
+    st.cache_resource.clear()
+    mem = get_engine()
     st.session_state["rf_state"] = mem.sync_rf_norms(user_id=user_id, force=True)
     st.success("База кодексов РФ, позиций высших судов, ключевой ставки и курсов ЦБ РФ обновлена.")
     st.rerun()
+
 
 
 with st.expander("Инструкция: что делает MX-Memory, сравнение с аналогами и промышленные стресс-тесты", expanded=False):
