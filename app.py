@@ -87,9 +87,10 @@ mem = get_engine()
 if "mx_contour" not in st.session_state:
     st.session_state["mx_contour"] = f"private_{uuid.uuid4().hex[:10]}"
 user_id = st.session_state["mx_contour"]
-if not all(hasattr(mem, m) for m in ("sync_rf_norms", "audit_sanctions_and_risks", "_RISK_MATRIX", "run_core_stress_test", "build_implementation_passport_docx")):
+if not all(hasattr(mem, m) for m in ("sync_rf_norms", "audit_sanctions_and_risks", "_RISK_MATRIX", "run_core_stress_test", "build_implementation_passport_docx", "check_trial_and_license")):
     st.cache_resource.clear()
     mem = get_engine()
+
 
 
 
@@ -190,6 +191,15 @@ with tab_user:
         st.session_state["mx_doc_editor"] = ""
     if "mx_doc_warnings" not in st.session_state:
         st.session_state["mx_doc_warnings"] = []
+with tab_user:
+    lic_st = mem.check_trial_and_license(user_id, consume=False)
+    lc1, lc2, lc3 = st.columns([2.2, 1.5, 0.8])
+    lc1.info(f"**{lic_st['status']}** • ID контура: `{mem.get_hardware_id()}`")
+    in_key = lc2.text_input("Ключ лицензии:", label_visibility="collapsed", placeholder="Введите ключ MXPRO-... для снятия лимита")
+    if lc3.button("Активировать", use_container_width=True) and in_key.strip():
+        act_r = mem.activate_license_key(user_id, in_key)
+        st.success(act_r["msg"]) if act_r["valid"] else st.error(act_r["msg"])
+        st.rerun()
 
     col_left, col_right = st.columns([1.05, 1.25], gap="medium")
 
@@ -227,8 +237,13 @@ with tab_user:
             attached_material = "\n".join(x for x in (file_txt.strip(), q_body.strip()) if x)
             full_prompt = f"{q_main.strip()}:\n{attached_material}" if (q_main.strip() and attached_material) else (q_main.strip() or f"Проверь документ на риски:\n{attached_material}")
             if full_prompt.strip() and attached_material or q_main.strip():
+                chk_run = mem.check_trial_and_license(user_id, consume=True)
+                if not chk_run["allowed"]:
+                    st.error("Бесплатный тестовый лимит (7 проверок) исчерпан. Введите лицензионный ключ MXPRO-... выше или закажите корпоративный контейнер для установки на ваш сервер.")
+                    st.stop()
                 res_doc = mem.draft_or_audit_document(full_prompt, user_id=user_id)
                 st.session_state["mx_doc_editor"] = res_doc["text"]
+
                 st.session_state["mx_doc_warnings"] = res_doc["warnings"]
                 if res_doc.get("findings"):
                     st.session_state["mx_audit_findings"] = res_doc["findings"]
@@ -518,7 +533,15 @@ with tab_pro:
         if st.button("Отправить сообщение") and c_msg.strip():
             mem.add_chat_msg(user_id, signer_fio, access_role, c_msg, is_directive=c_dir)
             st.rerun()
+        if is_admin:
+            with st.expander("6. Генератор лицензионных ключей MX-Memory (Только для владельца)", expanded=False):
+                g_cli = st.text_input("Организация-покупатель (латиница/кириллица без пробелов):", value="PETON")
+                g_dt = st.text_input("Действует до (ГГГГ-ММ-ДД):", value="2027-12-31")
+                g_hw = st.text_input("Привязка к ID оборудования (ANY — без привязки, или HW-...):", value="ANY")
+                if st.button("Сгенерировать ключ MXPRO"):
+                    st.code(mem.generate_license_key(g_cli, g_dt, g_hw.strip().upper()))
     with st.expander("5. Стресс-тест детерминированного ядра MXPro 5.0 (500 сценариев)", expanded=False):
+
         if st.button("Запустить стресс-тест ядра MXPro 5.0 (500 комбинированных ловушек)", type="primary", use_container_width=True):
             mc = mem.run_core_stress_test(500)
             c_mc1, c_mc2, c_mc3 = st.columns(3)
