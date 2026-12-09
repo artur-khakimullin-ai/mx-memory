@@ -763,42 +763,69 @@ class MXMemory:
         if not prof.get("org_name"):
             warnings.append({"level": "amber", "title": "Не заполнены реквизиты вашей компании", "detail": "Откройте блок «Мои реквизиты» слева и сохраните данные один раз — система будет автоматически вписывать их во все договоры."})
 
-        is_contract = any(w in q_low for w in ("договор", "контракт", "соглашен", "поставк", "подряд", "услуг", "аренд", "спецификац"))
-        if is_contract:
+        is_diff = any(w in q_low for w in ("diff", "сравни", "редакц", "исходн", "было"))
+        is_quint = any(w in q_low for w in ("квинтуплет", "разложи", "допсоглашен", "утративш"))
+        is_audit = any(w in q_low for w in ("провер", "аудит", "риск", "нарушен", "заблокируй", "оцени", "найд", "выяви"))
+        is_create = any(w in q_low for w in ("составь", "сгенерируй", "напиши", "подготовь проект", "создай")) and not (is_diff or is_quint or is_audit)
+        if is_diff:
+            parts_d = re.split(r'(?:контрагент\s+прислал\s+правку|редакция\s+контрагента|стало)[:\s]*', q, maxsplit=1, flags=re.I)
+            orig_p = re.sub(r'^.*?(?:исходнике\s+было|исходный\s+текст|было)[:\s]*', '', parts_d[0], flags=re.I).strip(' "«»')
+            rev_p = parts_d[1].strip(' "«»') if len(parts_d) > 1 else q
+            findings = self.audit_sanctions_and_risks(rev_p, user_id=user_id)
+            for d in self.compare_contract_versions(orig_p, rev_p):
+                findings.insert(0, {"clause": d["clause"], "risk": d["risk"], "quote": d["new_text"], "reason": f"Подмена (Было: {d['old_text']})", "fix": "Вернуть исходную редакцию ТЗ/договора (ст. 406, 709 ГК РФ)."})
+            doc_text = f"ИНЖЕНЕРНЫЙ И ЮРИДИЧЕСКИЙ DIFF ({rf['date']} • Ставка ЦБ: {rf.get('key_rate', 16.0)}%)\n\n" + "\n".join(f"• {x['clause']} [{x['risk']}]: {x['quote']}\n  Анализ: {x['reason']}\n  Протокол разногласий: {x['fix']}\n" for x in findings)
+            warnings.extend([{"level": "red" if "КРАСН" in x["risk"] or "КРИТИЧ" in x["risk"] else "amber", "title": f"{x['clause']} • {x['risk']}", "detail": x["reason"]} for x in findings])
+            return {"text": doc_text, "warnings": warnings, "rf_state": rf, "findings": findings}
+        if is_quint:
+            self.add(q, user_id=user_id, doc_name="Логический_разбор_ДС.txt")
+            q_items = [self._compile_quintuplet(s) for s in _safe_split_sentences(q) if len(s) > 15]
+            findings = self.audit_sanctions_and_risks(q, user_id=user_id)
+            lines_q = [f"ДЕТЕРМИНИРОВАННЫЙ РАЗБОР КВИНТУПЛЕТОВ И ВЕРСИОННОСТИ ({rf['date']})\n"]
+            for i, qi in enumerate(q_items, 1):
+                st_lbl = "АРХИВ (Утратил силу)" if "утративш" in qi["object"].lower() or "отменяет" in qi["predicate"].lower() else "ДЕЙСТВУЕТ"
+                lines_q.append(f"{i}. [{st_lbl}] Субъект: {qi['subject']} | Действие: {qi['predicate']} | Объект: {qi['object']}\n   → Условие (IF): {qi['condition_if'] or 'нет'} | Исключение (UNLESS): {qi['exception_unless'] or 'нет'}")
+            if findings:
+                lines_q.append("\n--- ВЫЯВЛЕННЫЕ РИСКИ ПО КОДЕКСАМ РФ ---")
+                lines_q.extend(f"• [{x['risk']}]: {x['reason']} → {x['fix']}" for x in findings)
+            warnings.extend([{"level": "red" if "КРАСН" in x["risk"] else "amber", "title": x["risk"], "detail": x["reason"]} for x in findings])
+            return {"text": "\n".join(lines_q), "warnings": warnings, "rf_state": rf, "findings": findings}
+        if is_create:
             doc_text = (
-                f"ПРОЕКТ ДОГОВОРА / СОГЛАШЕНИЯ (ДЕТЕРМИНИРОВАННЫЙ ШАБЛОН РФ)\n"
-                f"Дата формирования: {rf['date']} • Ключевая ставка ЦБ РФ: {rf.get('key_rate', 21.0)}%\n\n"
-                f"{org_title}, в лице {dir_fio}, действующего на основании {basis}, с одной стороны, и [НАИМЕНОВАНИЕ КОНТРАГЕНТА], в лице [ФИО], действующего на основании [Устава / Доверенности № ___ от ___], с другой стороны, заключили настоящий Договор:\n\n"
-                f"1. ПРЕДМЕТ И УСЛОВИЯ (ст. 309, 310, 421 ГК РФ)\n"
-                f"1.1. Предмет сделки по заданию: {q}.\n"
-                f"1.2. Односторонний отказ от исполнения обязательств и уступка права требования (цессия, ст. 382 ГК РФ) без письменного согласия второй стороны не допускаются.\n\n"
-                f"2. ФИНАНСЫ, НАЛОГИ И ОТВЕТСТВЕННОСТЬ (ст. 333, 395 ГК РФ; ст. 54.1 НК РФ)\n"
-                f"2.1. Курсы ЦБ РФ на {rf['date']}: USD = {rf.get('USD', 92.5)} руб., EUR = {rf.get('EUR', 99.8)} руб., CNY = {rf.get('CNY', 12.75)} руб.\n"
-                f"2.2. Неустойка за просрочку исполнения обязательств составляет 0,1% за каждый день просрочки (не более двукратной ключевой ставки ЦБ РФ).\n"
-                f"2.3. Стороны гарантируют достоверность сведений и отражение операций в налоговой отчётности (ст. 54.1 НК РФ).\n\n"
-                f"3. РАЗРЕШЕНИЕ СПОРОВ И РЕКВИЗИТЫ СТОРОН (ст. 35, 37 АПК РФ)\n"
-                f"3.1. Споры рассматриваются в Арбитражном суде по месту нахождения Истца / Заказчика.\n\n"
-                f"СТОРОНА 1:\n{req_block}\n\nСТОРОНА 2:\n[Реквизиты контрагента]"
+                f"ПРОЕКТ ДОГОВОРА / СОГЛАШЕНИЯ (ДЕТЕРМИНИРОВАННЫЙ ШАБЛОН РФ)\nДата: {rf['date']} • Ставка ЦБ РФ: {rf.get('key_rate', 16.0)}%\n\n"
+                f"{org_title}, в лице {dir_fio}, действующего на основании {basis}, и [КОНТРАГЕНТ], заключили Договор:\n"
+                f"1. ПРЕДМЕТ: {q}.\n2. ОТВЕТСТВЕННОСТЬ И НАЛОГИ (ст. 333, 382 ГК РФ; ст. 54.1 НК РФ): Неустойка 0,1% в день; цессия без согласия запрещена.\n"
+                f"3. ПОДСУДНОСТЬ И РЕКВИЗИТЫ (ст. 35, 37 АПК РФ): Арбитражный суд по месту нахождения Истца.\n\nСТОРОНА 1:\n{req_block}"
             )
-            warnings.append({"level": "amber", "title": "Проверьте полномочия подписанта (ст. 55, 174, 183 ГК РФ)", "detail": "Если договор подписывает руководитель филиала или представитель по доверенности, впишите номер, дату и срок доверенности."})
+            warnings.append({"level": "amber", "title": "Проверьте полномочия подписанта (ст. 55, 183 ГК РФ)", "detail": "Для филиала укажите номер и дату доверенности."})
         else:
-            lines = [f"ДЕТЕРМИНИРОВАННЫЙ ОТЧЁТ MX-MEMORY ({rf['date']})", f"Запрос: {q}\n"]
-            if hits:
-                for i, h in enumerate(hits, 1):
+
+        else:
+            findings = self.audit_sanctions_and_risks(q, user_id=user_id) if (is_audit or len(q) > 120) else []
+            gloss = self._extract_local_glossary(q)
+            lines = [f"ДЕТЕРМИНИРОВАННЫЙ АУДИТ И АНАЛИТИЧЕСКИЙ ОТЧЁТ MX-MEMORY ({rf['date']})\n"]
+            if gloss:
+                lines.append("Распознанные термины и сокращения документа: " + ", ".join(f"{k.upper()} ({v})" for k, v in gloss.items()) + ".\n")
+            if findings:
+                lines.append("--- ВЫЯВЛЕННЫЕ РИСКИ И НАРУШЕНИЯ ЗАКОНОДАТЕЛЬСТВА РФ ---")
+                for it in findings:
+                    lines.append(f"• {it['clause']} [{it['risk']}]: {it['quote']}\n  Вывод: {it['reason']}\n  Рекомендация: {it['fix']}\n")
+                warnings.extend([{"level": "red" if "КРАСН" in x["risk"] else "amber", "title": f"{x['clause']} • {x['risk']}", "detail": x["reason"]} for x in findings])
+            is_housing = any(w in q_low for w in ("жил", "снос", "застройщик", "квартир", "дом"))
+            clean_hits = [h for h in hits if is_housing or not any(k in h["source"].lower() for k in ("жк рф", "снос", "крт"))]
+            if clean_hits:
+                lines.append("--- РЕЛЕВАНТНЫЕ НОРМЫ РФ И ФАКТЫ В БАЗЕ ---")
+                for i, h in enumerate(clean_hits[:5], 1):
                     lines.append(f"{i}. [{h['doc_name']}] ({h['modality']}): {h['source']}")
-                    if h.get("condition_if"):
-                        lines.append(f"   → Условие (IF): {h['condition_if']}")
-                    if h.get("exception_unless"):
-                        lines.append(f"   → Исключение (UNLESS): {h['exception_unless']}")
-            else:
+            elif not findings:
                 lines.append("В загруженных файлах прямых совпадений не найдено. Загрузите документы или папку слева для аудита.")
-            lines.append("\n--- ЗАЩИТА ОТ ИИ-ГАЛЛЮЦИНАЦИЙ И СВЕРКА С НОРМАМИ РФ ---")
-            lines.append("• Вывод построен строго по фактам из базы без выдумывания номеров судебных актов и ГОСТов (защита по ст. 119 АПК РФ).")
-            lines.append(f"• Актуальная ключевая ставка ЦБ РФ: {rf.get('key_rate', 21.0)}% годовых (ориентир расчёта неустойки по ст. 333, 395 ГК РФ).")
+            lines.append(f"\nКлючевая ставка ЦБ РФ: {rf.get('key_rate', 16.0)}% годовых • Защита от ИИ-галлюцинаций (ст. 119 АПК РФ).")
             doc_text = "\n".join(lines)
-        if hits and is_contract:
+            return {"text": doc_text, "warnings": warnings, "rf_state": rf, "findings": findings}
+        if hits and is_create:
             doc_text += "\n\n--- НАЙДЕННЫЕ ФАКТЫ В ВАШИХ ДОКУМЕНТАХ ---\n" + "\n".join(f"• {h['doc_name']}: {h['source']}" for h in hits[:4])
-        return {"text": doc_text, "warnings": warnings, "rf_state": rf}
+        return {"text": doc_text, "warnings": warnings, "rf_state": rf, "findings": []}
+
 
 
     @staticmethod
