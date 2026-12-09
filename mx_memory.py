@@ -799,8 +799,6 @@ class MXMemory:
             )
             warnings.append({"level": "amber", "title": "Проверьте полномочия подписанта (ст. 55, 183 ГК РФ)", "detail": "Для филиала укажите номер и дату доверенности."})
         else:
-
-        else:
             findings = self.audit_sanctions_and_risks(q, user_id=user_id) if (is_audit or len(q) > 120) else []
             gloss = self._extract_local_glossary(q)
             lines = [f"ДЕТЕРМИНИРОВАННЫЙ АУДИТ И АНАЛИТИЧЕСКИЙ ОТЧЁТ MX-MEMORY ({rf['date']})\n"]
