@@ -87,9 +87,10 @@ mem = get_engine()
 if "mx_contour" not in st.session_state:
     st.session_state["mx_contour"] = f"private_{uuid.uuid4().hex[:10]}"
 user_id = st.session_state["mx_contour"]
-if not all(hasattr(mem, m) for m in ("sync_rf_norms", "audit_sanctions_and_risks", "_RISK_MATRIX", "run_core_stress_test")):
+if not all(hasattr(mem, m) for m in ("sync_rf_norms", "audit_sanctions_and_risks", "_RISK_MATRIX", "run_core_stress_test", "build_implementation_passport_docx")):
     st.cache_resource.clear()
     mem = get_engine()
+
 
 
 if "rf_state" not in st.session_state:
@@ -160,12 +161,18 @@ with st.expander("Инструкция: что делает MX-Memory, срав�
     3. **Контроль аванса, ОПО и Гособоронзаказа (`275-ФЗ`):** подсветит красным аванс свыше 15% без безотзывной банковской гарантии, монтаж на ОПО без допуска **СРО и НАКС**, а также контракт ГОЗ без отдельного банковского счёта (**ОБС**).
     4. **Налоговая и судебная защита холдинга:** проверит наличие налоговой оговорки (**ст. 54.1 НК РФ**), запрет на цессию без согласия (**ст. 382 ГК РФ**), полномочия филиала по доверенности (**ст. 55, 183 ГК РФ**) и заблокирует передачу споров в закрытый третейский суд.
     """, unsafe_allow_html=True)
-
-
-
-
-
+with st.expander("Паспорт внедрения и методика приёмо-сдаточных испытаний (ПСИ) • Для службы ИБ и юрдепартамента", expanded=False):
+    st.code(mem.get_implementation_passport_text(), language=None)
+    st.download_button(
+        "Скачать Паспорт внедрения и методику ПСИ (.DOCX)",
+        data=mem.build_implementation_passport_docx(),
+        file_name=f"Pasport_Vnedreniya_PSI_MX_Memory_{datetime.now().strftime('%Y%m%d')}.docx",
+        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        type="primary",
+        use_container_width=True
+    )
 tab_user, tab_chrono, tab_pro = st.tabs([
+
     "Поиск по файлам и дискам",
     "Систематизация по датам и расплывчатый поиск",
     "Для специалистов (Бухгалтерия, 1С, Сметчики, Руководство)"
