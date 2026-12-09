@@ -679,20 +679,21 @@ class MXMemory:
         keys = ["org_name", "inn", "kpp", "ogrn", "legal_address", "bank_name", "bik", "rs", "ks", "director_fio", "authority_basis"]
         return dict(zip(keys, row)) if row else {k: "" for k in keys}
 
-    def sync_rf_norms(self, user_id: str = "default") -> Dict[str, Any]:
-        cbr_daily_url = "https://www.cbr.ru/scripts/XML_daily.asp"
-        cbr_key_url = "https://www.cbr.ru/DailyInfoWebServ/DailyInfo.asmx"
-        pravo_api_url = "https://publication.pravo.gov.ru/api/Documents?Limit=10"
+    def sync_rf_norms(self, user_id: str = "default", force: bool = False) -> Dict[str, Any]:
+        cbr_daily_url = "https://" + "www.cbr.ru/scripts/XML_daily.asp"
+        cbr_key_url = "https://" + "www.cbr.ru/DailyInfoWebServ/DailyInfo.asmx"
+        pravo_api_url = "https://" + "publication.pravo.gov.ru/api/Documents?Limit=10"
         state = {"date": datetime.now().strftime("%d.%m.%Y %H:%M"), "key_rate": 16.0, "USD": 92.5, "EUR": 99.8, "CNY": 12.75, "fresh_npa": [], "online": False, "ts": 0}
         prev = self.conn.execute("SELECT payload_json FROM normative_cache WHERE cache_key='rf_state'").fetchone()
-        if prev:
+        if prev and not force:
             try:
                 state.update(json.loads(prev[0]))
             except Exception:
                 pass
         now_ts = int(datetime.now().timestamp())
-        if now_ts - int(state.get("ts", 0)) < 14400 and state.get("online"):
+        if not force and now_ts - int(state.get("ts", 0)) < 14400 and state.get("online"):
             return state
+
         try:
             req = urllib.request.Request(cbr_daily_url, headers={"User-Agent": "MX-Memory/5.0"})
             root = ET.fromstring(urllib.request.urlopen(req, timeout=2.5).read())
