@@ -87,9 +87,10 @@ mem = get_engine()
 if "mx_contour" not in st.session_state:
     st.session_state["mx_contour"] = f"private_{uuid.uuid4().hex[:10]}"
 user_id = st.session_state["mx_contour"]
-if not all(hasattr(mem, m) for m in ("sync_rf_norms", "audit_sanctions_and_risks", "_RISK_MATRIX")):
+if not all(hasattr(mem, m) for m in ("sync_rf_norms", "audit_sanctions_and_risks", "_RISK_MATRIX", "run_core_stress_test")):
     st.cache_resource.clear()
     mem = get_engine()
+
 
 if "rf_state" not in st.session_state:
     st.session_state["rf_state"] = mem.sync_rf_norms(user_id=user_id)
@@ -493,8 +494,19 @@ with tab_pro:
         if st.button("Отправить сообщение") and c_msg.strip():
             mem.add_chat_msg(user_id, signer_fio, access_role, c_msg, is_directive=c_dir)
             st.rerun()
-
+    with st.expander("5. Стресс-тест детерминированного ядра MXPro 5.0 (500 сценариев)", expanded=False):
+        if st.button("Запустить стресс-тест ядра MXPro 5.0 (500 комбинированных ловушек)", type="primary", use_container_width=True):
+            mc = mem.run_core_stress_test(500)
+            c_mc1, c_mc2, c_mc3 = st.columns(3)
+            c_mc1.metric("Пройдено сценариев", f"{mc['passed']} / {mc['total']}")
+            c_mc2.metric("Точность детекции", f"{mc['accuracy']}%")
+            c_mc3.metric("Скорость на CPU", f"{mc['elapsed_ms']} мс ({mc['per_doc_ms']} мс/док)")
+            if mc["weak_spots"]:
+                st.warning("Выявленные провисания: " + "; ".join(f"{k} ({v} сбоев)" for k, v in mc["weak_spots"].items()))
+            else:
+                st.success("Сбоев и провисаний не выявлено: все 500 инженерных, финансовых и юридических ловушек отработаны на 100%.")
     if hist:
+
         st.divider()
         st.subheader("Реестр проверенных норм отдела")
         clean_tbl = [{"№": r["id"], "Файл": r["doc_name"], "Субъект": r["subject"], "Предикат": r["predicate"], "Объект": r["object"], "Тип": r["modality"], "Статус": "Действует" if r["status"] == "ACTIVE" else "Архив"} for r in hist]
