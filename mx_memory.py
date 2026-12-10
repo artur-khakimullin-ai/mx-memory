@@ -578,8 +578,9 @@ class MXMemory:
             if name.endswith(".docx"):
                 doc = Document(file_path_or_buf)
                 parts = []
-                w_ns = "{http://openxmlformats.org}"
+                w_ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
                 for p in doc.paragraphs:
+
                     ins_txt = "".join(t.text for t in p._element.findall(f".//{w_ns}ins//{w_ns}t") if t.text)
                     del_txt = "".join(t.text for t in p._element.findall(f".//{w_ns}delText") if t.text)
                     base_t = p.text.strip()
@@ -1155,10 +1156,11 @@ class MXMemory:
         for layer in ordered_layers:
             for s_idx, sent in enumerate(_safe_split_sentences(layer["text"]), 1):
                 if layer["type"] == "BASE":
-                    cl_m = re.match(r'^(\d+\.\d+)\.?\s+', sent.strip())
+                    cl_m = re.search(r'(?:^|\n|\s)(\d+\.\d+)\.?\s+[А-ЯЁA-Z]', sent.strip())
                     if cl_m and cl_m.group(1) in overridden_clauses:
                         continue  # Пропускаем отменённую редакцию пункта из основного договора
                 active_sentences.append((layer["type"], sent))
+
 
         merged_text = "\n".join(s for _, s in active_sentences)
         return {
@@ -1278,13 +1280,18 @@ class MXMemory:
         full_low = state["merged_text"].lower()
         contract_price = dept_card["max_price"]
         pb = self.get_playbook(user_id)
-        if party_role == "customer":
-            pay_d_m = re.search(r'(?:оплата|окончательный\s+расч[её]т|перечисля\w+)[^.;]{0,70}в\s+течение\s+(\d{1,2})\s*(?:\([^)]+\)\s*)?(?:рабоч\w+|календарн\w+)\s+дн', full_low)
-            if pay_d_m and int(pay_d_m.group(1)) < pb["min_pay_days"]:
-                findings.append({"clause": "Корпоративный Плейбук (Отсрочка платежа)", "risk": "ЖЁЛТЫЙ (Плейбук: Слишком короткий срок оплаты)", "quote": pay_d_m.group(0), "reason": f"Срок оплаты ({pay_d_m.group(1)} дн.) меньше корпоративного стандарта компании ({pb['min_pay_days']} дн.).", "fix": f"Установить срок оплаты не менее {pb['min_pay_days']} рабочих дней с даты подписания закрывающих документов."})
-            our_pen_m = re.search(r'(?:заказчик|покупатель|генподрядчик)\s+уплачивает[^.;]{0,80}(\d+(?:[.,]\d+)?)\s*%\s*(?:от\s+[^.;]{0,40})?за\s+каждый\s+день', full_low)
-            if our_pen_m and float(our_pen_m.group(1).replace(",", ".")) > pb["max_our_penalty"]:
-                findings.append({"clause": "Корпоративный Плейбук (Ставка пени)", "risk": "КРАСНЫЙ (Плейбук: Превышена допустимая ставка пени на Заказчика)", "quote": our_pen_m.group(0), "reason": f"Ставка пени {our_pen_m.group(1)}% в день превышает корпоративный лимит Плейбука ({pb['max_our_penalty']}% в день).", "fix": f"Снизить неустойку Заказчика до корпоративного стандарта — не более {pb['max_our_penalty']}% в день."})
+        pay_d_m = re.search(r'(?:оплата|окончательный\s+расч[её]т|перечисля\w+)[^.;]{0,70}в\s+течение\s+(\d{1,2})\s*(?:\([^)]+\)\s*)?(?:рабоч\w+|календарн\w+)\s+дн', full_low)
+        if pay_d_m:
+            d_val = int(pay_d_m.group(1))
+            if party_role == "customer" and d_val < pb["min_pay_days"]:
+                findings.append({"clause": "Корпоративный Плейбук (Отсрочка платежа)", "risk": "ЖЁЛТЫЙ (Плейбук: Слишком короткий срок оплаты)", "quote": pay_d_m.group(0), "reason": f"Срок оплаты ({d_val} дн.) меньше корпоративного стандарта Заказчика ({pb['min_pay_days']} дн.).", "fix": f"Установить срок оплаты не менее {pb['min_pay_days']} рабочих дней с даты подписания закрывающих документов."})
+            elif party_role == "contractor" and d_val > pb["min_pay_days"]:
+                findings.append({"clause": "Корпоративный Плейбук (Отсрочка платежа)", "risk": "ЖЁЛТЫЙ (Плейбук: Слишком долгая отсрочка оплаты)", "quote": pay_d_m.group(0), "reason": f"Отсрочка оплаты ({d_val} дн.) превышает лимит Плейбука Подрядчика ({pb['min_pay_days']} дн.).", "fix": f"Сократить срок оплаты до {pb['min_pay_days']} рабочих дней с даты подписания актов/УПД."})
+        our_role_re = r'(?:заказчик|покупатель|генподрядчик)' if party_role == "customer" else r'(?:подрядчик|поставщик|исполнитель|субподрядчик)'
+        our_pen_m = re.search(rf'{our_role_re}\s+уплачивает[^.;]{{0,80}}(\d+(?:[.,]\d+)?)\s*%\s*(?:от\s+[^.;]{{0,40}})?за\s+каждый\s+день', full_low)
+        if our_pen_m and float(our_pen_m.group(1).replace(",", ".")) > pb["max_our_penalty"]:
+            findings.append({"clause": "Корпоративный Плейбук (Ставка пени)", "risk": "КРАСНЫЙ (Плейбук: Превышена допустимая ставка пени)", "quote": our_pen_m.group(0), "reason": f"Ставка пени {our_pen_m.group(1)}% в день превышает корпоративный лимит Плейбука ({pb['max_our_penalty']}% в день).", "fix": f"Снизить неустойку до корпоративного стандарта — не более {pb['max_our_penalty']}% в день."})
+
         has_doc_sro = bool(re.search(r'(?:сро|накс|ростехнадзор)', full_low))
 
         has_doc_waste = bool(re.search(r'(?<!без\s)(?<!без\sвозврата\s)(?:стружк|отход|норм\w+\s+расход|остатк\w+\s+материал)', full_low))
@@ -1350,10 +1357,12 @@ class MXMemory:
                 inn_errs = self.validate_ru_requisites(inn_code)
                 if inn_errs:
                     findings.append({"clause": f"Предл. {idx}", "risk": "КРАСНЫЙ (Недействительный ИНН)", "quote": sent, "reason": f"ИНН {inn_code}: {inn_errs[0]}", "fix": "Проверить и исправить ИНН контрагента по выписке ЕГРЮЛ/ЕГРИП."})
-                elif len(inn_code) == 10 and f"ЕГРЮЛ_{inn_code}" not in seen_rules:
+                elif len(inn_code) == 10 and f"ЕГРЮЛ_{inn_code}" not in seen_rules and os.environ.get("MX_AIRGAP", "0") != "1":
                     seen_rules.add(f"ЕГРЮЛ_{inn_code}")
                     try:
-                        req_f = urllib.request.Request(f"https://itsoft.ru{inn_code}.json", headers={"User-Agent": "MX-Memory/5.0"})
+                        egrul_url = "https://" + f"egrul.itsoft.ru/{inn_code}.json"
+                        req_f = urllib.request.Request(egrul_url, headers={"User-Agent": "MX-Memory/5.0"})
+
                         org_d = json.loads(urllib.request.urlopen(req_f, timeout=1.5).read().decode("utf-8", errors="ignore")).get("СвЮЛ", {})
                         st_txt = str(org_d.get("СвПрекрЮЛ") or org_d.get("СвСтатус") or "")
                         if any(w in st_txt.lower() for w in ("ликвидац", "банкрот", "прекращ", "недействующ")):
