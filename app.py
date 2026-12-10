@@ -228,7 +228,7 @@ with tab_user:
         </script>
         """, height=44)
         rst_v = st.session_state.get("mx_reset_ver", 0)
-        q_main = st.text_area("1. Введите запрос:", height=105, key=f"q_in_{rst_v}", placeholder="Например: Проверь договор на риски / Составь проект поставки / Сравни редакции...")
+        q_main = st.text_area("1. Введите запрос:", height=105, key=f"q_in_{rst_v}", placeholder="Например: Проверь договор на риски / Сравни две редакции ТЗ / Найди скрытые неустойки...")
         st.markdown('<div style="border-top:1px dashed #D5D2C8; margin:6px 0 8px 0; text-align:center;"><span style="background:#FAF9F5; padding:0 8px; font-size:11.5px; color:#6E6D68;">Материал для анализа (файл до 15 МБ или текст ниже)</span></div>', unsafe_allow_html=True)
         f_inline = st.file_uploader("Перетащите файл до 15 МБ (.docx, .pdf, .xlsx, .txt):", type=["docx", "pdf", "xlsx", "txt"], key=f"f_in_{rst_v}", label_visibility="collapsed")
         q_body = st.text_area("Вставьте текст документа вручную:", height=115, key=f"q_body_{rst_v}", label_visibility="collapsed", placeholder="Или вставьте сюда скопированный текст договора, спецификации ТЗ или абзаца для проверки...")
@@ -264,7 +264,7 @@ with tab_user:
 
 
 
-        with st.expander("Мои реквизиты (автоподстановка в договоры)", expanded=False):
+        with st.expander("Реквизиты моей организации (для Протокола разногласий)", expanded=False):
             cur_p = mem.get_company_profile(user_id)
             p_org = st.text_input("Организация / ИП:", value=cur_p.get("org_name", ""))
             rc1, rc2, rc3 = st.columns(3)
