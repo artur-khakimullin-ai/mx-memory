@@ -8,4 +8,7 @@ uvicorn
 requests
 openpyxl
 pypdf
+pymupdf
+rapidocr-onnxruntime
+
 
