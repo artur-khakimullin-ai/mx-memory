@@ -555,8 +555,10 @@ with tab_pro:
             with pr2:
                 st.download_button("Скачать для Word (.doc)", data=protocol_html.encode("utf-8"), file_name="Protocol_Word.doc", mime="application/msword", use_container_width=True)
 
-    with st.expander("3. Аналитический запрос к российским нейросетям (GigaChat / YandexGPT)", expanded=False):
+    with st.expander("3. Сводная записка для руководства по найденным фактам (Локальный синтез MXPro / GigaChat / YandexGPT)", expanded=False):
+        st.caption("Как это работает: ядро MX-Memory сначала находит в загруженных файлах отдела только точные проверенные факты, а выбранный модуль красиво оформляет их в связную служебную записку без выдумывания цифр.")
         ai_c1, ai_c2, ai_c3 = st.columns(3)
+
         with ai_c1:
             ru_prov = st.selectbox("Нейросеть РФ:", ["Локальный синтез MXPro (без ключа API)", "GigaChat (Сбер API)", "YandexGPT (Yandex Cloud)"])
         with ai_c2:
