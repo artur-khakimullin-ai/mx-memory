@@ -1,4 +1,4 @@
-import os
+import os 
 import re
 import html
 import uuid 
@@ -375,7 +375,11 @@ with tab_user:
             p_dir, p_bas = rd1.text_input("ФИО руководителя:", value=cur_p.get("director_fio", "")), rd2.text_input("Основание:", value=cur_p.get("authority_basis", "Устава"))
             if st.button("Сохранить реквизиты", type="primary", use_container_width=True):
                 v_errs = mem.save_company_profile(user_id, {"org_name": p_org, "inn": p_inn, "kpp": p_kpp, "ogrn": p_ogrn, "legal_address": p_addr, "bank_name": p_bank, "bik": p_bik, "rs": p_rs, "ks": p_ks, "director_fio": p_dir, "authority_basis": p_bas})
-                st.error("; ".join(v_errs)) if v_errs else st.success("Реквизиты проверены и сохранены!")
+                if v_errs:
+                    st.error("; ".join(v_errs))
+                else:
+                    st.success("Реквизиты проверены и сохранены!")
+
   
 
 
@@ -484,30 +488,15 @@ with tab_user:
             if st.session_state.get("show_share_box"):
                 st.code(edited_doc, language=None)
 
-    with st.expander("Подключить папку на диске или загрузить файлы (Word, Excel, PDF, фото, видео)", expanded=False):
-        cd1, cd2 = st.columns(2)
-        disk_p = cd1.text_input("Путь к папке на диске:", value=os.getcwd())
-        if cd1.button("Просканировать папку", use_container_width=True):
+    with st.expander("Индексация локальной папки на диске (для поиска по архиву)", expanded=False):
+        disk_p = st.text_input("Путь к локальной папке на диске:", value=os.getcwd())
+        if st.button("Просканировать локальную папку", use_container_width=True):
             st_s = mem.scan_local_directory(disk_p.strip(), user_id=user_id)
-            st.success(f"Найдено: документов {st_s['docs']}, медиа {st_s['media']}, папок {st_s['folders']}.") if sum(st_s.values()) else st.warning("Папка пуста или недоступна из облака.")
-        up_f = cd2.file_uploader("Файлы (до 15 МБ/файл, пакет до 50 МБ):", type=["docx", "xlsx", "pdf", "txt", "csv", "jpg", "jpeg", "png", "mp4", "mov"], accept_multiple_files=True, label_visibility="collapsed")
-        if up_f and cd2.button("Добавить в базу", type="primary", use_container_width=True):
-            tot_mb = sum(f.size for f in up_f) / 1048576.0
-            if tot_mb > 50.0 or any(f.size > 15 * 1024 * 1024 for f in up_f):
-                st.error(f"Превышен лимит памяти: пакет {round(tot_mb, 1)} МБ (допустимо до 15 МБ на один файл и до 50 МБ за одну загрузку).")
-                st.stop()
-            for f in up_f:
-                rb = f.getvalue()
+            if sum(st_s.values()):
+                st.success(f"Найдено: документов {st_s['docs']}, медиа {st_s['media']}, папок {st_s['folders']}.")
+            else:
+                st.warning("Папка пуста или недоступна (в браузере перетаскивайте именно файлы в окно загрузки выше).")
 
-                st.session_state["file_blobs"][f.name] = rb
-                if f.name.lower().endswith((".docx", ".xlsx", ".pdf", ".txt", ".csv")):
-                    mem.register_media_or_folder(user_id, f.name, f"Загружено/{f.name}", "Документ", len(rb)/1024.0)
-                    txt_e = mem.extract_any_text(f, file_name=f.name)
-                    if txt_e.strip():
-                        mem.add(txt_e, user_id=user_id, doc_name=f.name)
-                else:
-                    mem.register_media_or_folder(user_id, f.name, f"Загружено/{f.name}", "Медиа", len(rb)/1024.0)
-            st.success(f"Добавлено файлов: {len(up_f)}")
 with tab_chrono:
     st.markdown("""
     <div class="mx-card">
