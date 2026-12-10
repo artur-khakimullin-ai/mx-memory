@@ -820,7 +820,8 @@ class MXMemory:
             )
             warnings.append({"level": "amber", "title": "Проверьте полномочия подписанта (ст. 55, 183 ГК РФ)", "detail": "Для филиала укажите номер и дату доверенности."})
         else:
-            findings = self.audit_sanctions_and_risks(q, user_id=user_id, party_role=party_role) if (is_audit or len(q) > 120) else []
+            findings = self.audit_sanctions_and_risks(q, user_id=user_id, party_role=party_role, industry=industry) if (is_audit or len(q) > 120) else []
+
 
             gloss = self._extract_local_glossary(q)
             lines = [f"ДЕТЕРМИНИРОВАННЫЙ АУДИТ И АНАЛИТИЧЕСКИЙ ОТЧЁТ MX-MEMORY ({rf['date']})\n"]
@@ -1109,9 +1110,12 @@ class MXMemory:
         max_price = max(prices) if prices else 0.0
         adv_pcts = [float(m.group(1).replace(',', '.')) for m in re.finditer(r'аванс[^0-9]{0,25}(\d+(?:[.,]\d+)?)\s*%', low)]
         has_advance = bool(adv_pcts) or ("аванс" in low and "без аванс" not in low)
-        has_bg = bool(re.search(r'(?<!без\s)(?<!без\sпредоставления\s)банковск\w+\s+гарант', low)) and ("обеспечения не требуется" not in low)
-        bg_dt_m = re.search(r'банковск\w+\s+гарант\w*[^.;]{0,120}до\s+[«"]?(\d{1,2})[»"]?\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(20\d{2})', low)
-        bg_exp_dt = datetime(int(bg_dt_m.group(3)), m_map[bg_dt_m.group(2)], int(bg_dt_m.group(1))) if bg_dt_m else None
+        no_extra_bg = bool(re.search(r'(?:обеспечени\w*[^.;]{0,70}не\s+требуется|аванс[^.;]{0,80}увеличива\w+)', low))
+        has_bg = bool(re.search(r'(?<!без\s)(?<!без\sпредоставления\s)банковск\w+\s+гарант', low)) and not no_extra_bg
+        bg_dt_m = re.search(r'банковск\w+\s+гарант\w*[^.;]{0,200}до\s+[«"]?(\d{1,2})[»"]?\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(20\d{2})', low)
+        bg_dt_num = re.search(r'банковск\w+\s+гарант\w*[^.;]{0,200}до\s+(\d{2})\.(\d{2})\.(20\d{2})', low)
+        bg_exp_dt = datetime(int(bg_dt_m.group(3)), m_map[bg_dt_m.group(2)], int(bg_dt_m.group(1))) if bg_dt_m else (datetime(int(bg_dt_num.group(3)), int(bg_dt_num.group(2)), int(bg_dt_num.group(1))) if bg_dt_num else None)
+
         has_tax_clause = ("54.1" in low or "налогов" in low) and ("не применяется" not in low)
 
         # 2. Контур Юристов: доверенность (лимит), суд, цессия, неустойка
@@ -1341,13 +1345,24 @@ class MXMemory:
         import difflib
         s_orig, s_rev = _safe_split_sentences(orig_text or ""), _safe_split_sentences(rev_text or "")
         diffs = []
-        # Специальный табличный Diff для смет и спецификаций Excel (.xlsx)
-        xl_orig = {m.group(1): m.group(2) for line in s_orig if (m := re.match(r'^(Лист\s+[^,]+,\s+строка\s+\d+):\s*(.+)$', line))}
-        xl_rev = {m.group(1): m.group(2) for line in s_rev if (m := re.match(r'^(Лист\s+[^,]+,\s+строка\s+\d+):\s*(.+)$', line))}
+        # Специальный табличный Diff для смет и спецификаций Excel (.xlsx) по ключу позиции
+        def _xl_map(lines_list):
+            res_m = {}
+            for line in lines_list:
+                m = re.match(r'^(Лист\s+[^,]+,\s+строка\s+\d+):\s*(.+)$', line)
+                if m:
+                    body = m.group(2)
+                    item_key = body.split(",")[0].strip()[:80] or m.group(1)
+                    res_m[item_key] = (m.group(1), body)
+            return res_m
+        xl_orig, xl_rev = _xl_map(s_orig), _xl_map(s_rev)
         if xl_orig or xl_rev:
             all_keys = list(dict.fromkeys(list(xl_orig.keys()) + list(xl_rev.keys())))
-            for k in all_keys:
-                v1, v2 = xl_orig.get(k, ""), xl_rev.get(k, "")
+            for item_k in all_keys:
+                k = (xl_rev.get(item_k) or xl_orig.get(item_k))[0]
+                v1 = xl_orig[item_k][1] if item_k in xl_orig else ""
+                v2 = xl_rev[item_k][1] if item_k in xl_rev else ""
+
                 if v1 != v2:
                     nums1 = [float(x.replace(" ", "").replace(",", ".")) for x in re.findall(r'\d+(?:[\s\xa0]\d{3})*(?:[.,]\d+)?', v1)]
                     nums2 = [float(x.replace(" ", "").replace(",", ".")) for x in re.findall(r'\d+(?:[\s\xa0]\d{3})*(?:[.,]\d+)?', v2)]
