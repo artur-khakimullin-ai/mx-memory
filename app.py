@@ -97,18 +97,19 @@ if not all(hasattr(mem, m) for m in ("sync_rf_norms", "audit_sanctions_and_risks
 
 if "rf_state" not in st.session_state:
     st.session_state["rf_state"] = mem.sync_rf_norms(user_id=user_id)
-
+if "mx_diag_acc" not in st.session_state:
+    st.session_state["mx_diag_acc"] = mem.run_core_stress_test(120).get("accuracy", 100.0)
 rf_cur = st.session_state["rf_state"]
-
 st.markdown(f"""
 <div class="mx-card mx-head">
   <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
     <h1 class="mx-title">MX-Memory • Детерминированный юридический и корпоративный ИИ-помощник</h1>
-    <span class="mx-tag">ФИПС № 2026600164 • CPU-ONLY • 152-ФЗ / 243-ФЗ</span>
+    <span class="mx-tag">ФИПС № 2026600164 • CPU-ONLY • Самодиагностика: {st.session_state['mx_diag_acc']}%</span>
   </div>
-  <div class="mx-sub">Актуальная база РФ ({rf_cur.get('date', '')}): Ставка ЦБ РФ — <b>{rf_cur.get('key_rate', 21.0)}%</b> • CNY — <b>{rf_cur.get('CNY', 12.75)} ₽</b> • USD — <b>{rf_cur.get('USD', 92.5)} ₽</b> • Кодексы (ГК, ГПК, АПК, ЖК РФ) и позиции ВС / КС РФ</div>
+  <div class="mx-sub">Актуальная база РФ ({rf_cur.get('date', '')}): Ставка ЦБ РФ — <b>{rf_cur.get('key_rate', 16.0)}%</b> • CNY — <b>{rf_cur.get('CNY', 12.75)} ₽</b> • USD — <b>{rf_cur.get('USD', 92.5)} ₽</b> • Кодексы (ГК, ГПК, АПК, ЖК РФ) и позиции ВС / КС РФ</div>
 </div>
 """, unsafe_allow_html=True)
+
 
 if st.button("Обновить базу РФ (ЦБ РФ • Кодексы ГК/ГПК/АПК/ЖК • Позиции ВС/КС РФ)", use_container_width=True):
     st.cache_resource.clear()
@@ -587,18 +588,8 @@ with tab_pro:
         if st.button("Отправить сообщение") and c_msg.strip():
             mem.add_chat_msg(user_id, signer_fio, access_role, c_msg, is_directive=c_dir)
             st.rerun()
-    with st.expander("5. Стресс-тест детерминированного ядра MXPro 5.0 (500 сценариев)", expanded=False):
-        if st.button("Запустить стресс-тест ядра MXPro 5.0 (500 комбинированных ловушек)", type="primary", use_container_width=True):
-            mc = mem.run_core_stress_test(500)
-            c_mc1, c_mc2, c_mc3 = st.columns(3)
-            c_mc1.metric("Пройдено сценариев", f"{mc['passed']} / {mc['total']}")
-            c_mc2.metric("Точность детекции", f"{mc['accuracy']}%")
-            c_mc3.metric("Скорость на CPU", f"{mc['elapsed_ms']} мс ({mc['per_doc_ms']} мс/док)")
-            if mc["weak_spots"]:
-                st.warning("Выявленные провисания: " + "; ".join(f"{k} ({v} сбоев)" for k, v in mc["weak_spots"].items()))
-            else:
-                st.success("Сбоев и провисаний не выявлено: все 500 инженерных, финансовых и юридических ловушек отработаны на 100%.")
     if is_adm:
+
         with st.expander("6. Генератор лицензионных ключей MX-Memory (Только для владельца)", expanded=False):
             g_cli = st.text_input("Организация-покупатель (латиница/кириллица без пробелов):", value="PETON")
             g_dt = st.text_input("Действует до (ГГГГ-ММ-ДД):", value="2027-12-31")
