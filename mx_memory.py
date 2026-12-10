@@ -1247,8 +1247,10 @@ class MXMemory:
                 if any(w in s_low for w in ("пен", "неустойк", "штраф", "просрочк", "кредит")) and not re.search(r'(?:не\s+более|в\s+пределах|не\s+выше|максимальн)', ctx_before):
                     is_daily = any(d in ctx_after for d in ("день", "ежеднев"))
                     annual = round(val * 365, 1) if is_daily else val
-                    if (is_daily and val > 0.1) or annual > key_rate * 2:
-                        findings.append({"clause": f"Предл. {idx}", "risk": "КРАСНЫЙ (Ст. 333 ГК РФ)", "quote": sent, "reason": f"Завышенная неустойка ({val}% -> {annual}% годовых при ставке ЦБ {key_rate}%).", "fix": "Снизить неустойку до 0,1% в день (не выше двукратной ставки ЦБ РФ)."})
+                    safe_daily = round((key_rate * 2) / 365, 2)
+                    if (is_daily and val > safe_daily) or annual > key_rate * 2:
+                        findings.append({"clause": f"Предл. {idx}", "risk": "КРАСНЫЙ (Ст. 333 ГК РФ)", "quote": sent, "reason": f"Неустойка {val}% ({annual}% годовых) превышает двукратную ставку ЦБ РФ ({key_rate * 2}%).", "fix": f"Установить неустойку {safe_daily}% в день (не выше двукратной ключевой ставки ЦБ РФ {key_rate}%)."})
+
 
                 if "удержан" in s_low[max(0, pct_m.start() - 40):pct_m.end()] and val > 10.0:
                     findings.append({"clause": f"Предл. {idx}", "risk": "КРАСНЫЙ (Кабальное удержание)", "quote": sent, "reason": f"Гарантийное удержание {pct_m.group(1)}% превышает стандартные 5–10%.", "fix": "Снизить удержание до 5% и ограничить срок возврата 12 месяцами."})
