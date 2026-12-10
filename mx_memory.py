@@ -4,6 +4,7 @@ import re
 import json
 import shutil
 import hmac
+import zipfile
 import sqlite3
 import hashlib
 import urllib.request
@@ -35,10 +36,11 @@ _HOMOGRAPH_MARKERS = {
 
 _ABBR_PATTERN = re.compile(r'\b(п|пп|ст|ч|г|гг|р|руб|коп|тыс|млн|млрд|им|ул|д|кв|рис|табл|см|др|пр|т\.д|т\.п)\.', re.I)
 def _safe_split_sentences(text: str) -> List[str]:
-    cleaned = (text or "").strip().strip('«»"')
+    cleaned = (text or "")[:300000].strip().strip('«»"')
     protected = _ABBR_PATTERN.sub(lambda m: m.group(1) + "<DOT>", cleaned)
     raw = re.split(r'(?<=[.!?;])\s+(?=[А-ЯЁA-Zа-яёa-z0-9«"-(])', protected)
-    return [s.replace("<DOT>", ".").strip(' \t\n\r«»";') for s in raw if len(s.strip()) > 3]
+    return [s.replace("<DOT>", ".").strip(' \t\n\r«»";')[:1200] for s in raw if len(s.strip()) > 3][:3000]
+
 
 
 
@@ -548,10 +550,21 @@ class MXMemory:
         self.conn.commit()
         return stats
     @staticmethod
+    @staticmethod
     def extract_any_text(file_path_or_buf, file_name: str = "") -> str:
         name = (file_name or (file_path_or_buf if isinstance(file_path_or_buf, str) else getattr(file_path_or_buf, "name", ""))).lower()
         try:
+            if name.endswith((".docx", ".xlsx")) and zipfile.is_zipfile(file_path_or_buf):
+                with zipfile.ZipFile(file_path_or_buf, "r") as zf:
+                    infos = zf.infolist()
+                    uncomp = sum(i.file_size for i in infos)
+                    comp = max(1, sum(i.compress_size for i in infos))
+                    if len(infos) > 1000 or uncomp > 60 * 1024 * 1024 or (uncomp / comp) > 100:
+                        return ""
+                if hasattr(file_path_or_buf, "seek"):
+                    file_path_or_buf.seek(0)
             if name.endswith(".docx"):
+
                 doc = Document(file_path_or_buf)
                 parts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
                 for tbl in doc.tables:
