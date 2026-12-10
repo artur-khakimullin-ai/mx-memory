@@ -346,10 +346,15 @@ with tab_user:
         if cd1.button("Просканировать папку", use_container_width=True):
             st_s = mem.scan_local_directory(disk_p.strip(), user_id=user_id)
             st.success(f"Найдено: документов {st_s['docs']}, медиа {st_s['media']}, папок {st_s['folders']}.") if sum(st_s.values()) else st.warning("Папка пуста или недоступна из облака.")
-        up_f = cd2.file_uploader("Файлы:", type=["docx", "xlsx", "pdf", "txt", "csv", "jpg", "jpeg", "png", "mp4", "mov"], accept_multiple_files=True, label_visibility="collapsed")
+        up_f = cd2.file_uploader("Файлы (до 15 МБ/файл, пакет до 50 МБ):", type=["docx", "xlsx", "pdf", "txt", "csv", "jpg", "jpeg", "png", "mp4", "mov"], accept_multiple_files=True, label_visibility="collapsed")
         if up_f and cd2.button("Добавить в базу", type="primary", use_container_width=True):
+            tot_mb = sum(f.size for f in up_f) / 1048576.0
+            if tot_mb > 50.0 or any(f.size > 15 * 1024 * 1024 for f in up_f):
+                st.error(f"Превышен лимит памяти: пакет {round(tot_mb, 1)} МБ (допустимо до 15 МБ на один файл и до 50 МБ за одну загрузку).")
+                st.stop()
             for f in up_f:
                 rb = f.getvalue()
+
                 st.session_state["file_blobs"][f.name] = rb
                 if f.name.lower().endswith((".docx", ".xlsx", ".pdf", ".txt", ".csv")):
                     mem.register_media_or_folder(user_id, f.name, f"Загружено/{f.name}", "Документ", len(rb)/1024.0)
