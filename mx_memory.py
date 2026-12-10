@@ -550,7 +550,7 @@ class MXMemory:
         self.conn.commit()
         return stats
     @staticmethod
-    @staticmethod
+
     def extract_any_text(file_path_or_buf, file_name: str = "") -> str:
         name = (file_name or (file_path_or_buf if isinstance(file_path_or_buf, str) else getattr(file_path_or_buf, "name", ""))).lower()
         try:
