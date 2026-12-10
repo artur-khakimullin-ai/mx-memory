@@ -756,7 +756,7 @@ class MXMemory:
         return state
 
 
-    def draft_or_audit_document(self, query: str, user_id: str = "default") -> Dict[str, Any]:
+    def draft_or_audit_document(self, query: str, user_id: str = "default", party_role: str = "contractor") -> Dict[str, Any]:
         q = (query or "").strip()
         q_low = q.lower()
         prof = self.get_company_profile(user_id)
@@ -817,7 +817,8 @@ class MXMemory:
             )
             warnings.append({"level": "amber", "title": "Проверьте полномочия подписанта (ст. 55, 183 ГК РФ)", "detail": "Для филиала укажите номер и дату доверенности."})
         else:
-            findings = self.audit_sanctions_and_risks(q, user_id=user_id) if (is_audit or len(q) > 120) else []
+            findings = self.audit_sanctions_and_risks(q, user_id=user_id, party_role=party_role) if (is_audit or len(q) > 120) else []
+
             gloss = self._extract_local_glossary(q)
             lines = [f"ДЕТЕРМИНИРОВАННЫЙ АУДИТ И АНАЛИТИЧЕСКИЙ ОТЧЁТ MX-MEMORY ({rf['date']})\n"]
             if gloss:
@@ -976,8 +977,7 @@ class MXMemory:
     ]
 
 
-    def audit_sanctions_and_risks(self, text: str, user_id: str = "default") -> List[Dict[str, str]]:
-
+    def audit_sanctions_and_risks(self, text: str, user_id: str = "default", party_role: str = "contractor") -> List[Dict[str, str]]:
         rf_row = self.conn.execute("SELECT payload_json FROM normative_cache WHERE cache_key='rf_state'").fetchone()
         key_rate = json.loads(rf_row[0]).get("key_rate", 16.0) if rf_row else 16.0
         findings, seen_rules = [], set()
@@ -986,6 +986,21 @@ class MXMemory:
         has_doc_waste = bool(re.search(r'(?<!без\s)(?<!без\sвозврата\s)(?:стружк|отход|норм\w+\s+расход|остатк\w+\s+материал)', full_low))
         price_m = re.search(r'(?:цена\s+работ|цена\s+договора|стоимость\s+работ|сумма\s+договора)[^0-9]{0,25}(\d[\d\s]{4,18}(?:[.,]\d+)?)\s*(?:руб|\()', full_low)
         contract_price = float(re.sub(r'\s+', '', price_m.group(1)).replace(",", ".")) if price_m else 0.0
+        spec_m = re.search(r'(?:итого\s+по\s+спецификации|всего\s+по\s+спецификации|итого\s+по\s+таблице|всего\s+с\s+ндс)[^0-9]{0,25}(\d[\d\s]{4,18}(?:[.,]\d+)?)', full_low)
+        if spec_m and contract_price > 0:
+            spec_sum = float(re.sub(r'\s+', '', spec_m.group(1)).replace(",", "."))
+            if abs(spec_sum - contract_price) > 10.0:
+                findings.append({"clause": "Сверка таблицы / Спецификации", "risk": "КРАСНЫЙ (Расхождение суммы таблицы и договора)", "quote": spec_m.group(0), "reason": f"Итог по спецификации ({spec_sum:,.2f} руб.) не совпадает с ценой в тексте договора ({contract_price:,.2f} руб.).".replace(",", " "), "fix": "Привести сумму договора и итог спецификации к единому значению."})
+        if party_role == "customer":
+            if "54.1" not in full_low and "налогов" not in full_low:
+                findings.append({"clause": "Контроль Заказчика (НК РФ)", "risk": "КРАСНЫЙ (Отсутствует налоговая оговорка)", "quote": "Текст договора", "reason": "Не закреплена налоговая оговорка о возмещении потерь по ст. 54.1 НК РФ.", "fix": "Добавить налоговую оговорку по ст. 431.2 ГК РФ и ст. 54.1 НК РФ."})
+            if not re.search(r'(?:уступк\w+\s+прав|цесси|уступать\s+прав)[^.;]{0,60}(?:не\s+вправе|запрещ)', full_low):
+                findings.append({"clause": "Контроль Заказчика (ст. 382 ГК РФ)", "risk": "ЖЁЛТЫЙ (Нет запрета на цессию)", "quote": "Текст договора", "reason": "Не установлен запрет на уступку права требования без согласия Заказчика.", "fix": "Включить запрет цессии без письменного согласия Заказчика."})
+            if "717" not in full_low and not re.search(r'заказчик\s+вправе[^.;]{0,60}односторон\w+\s+отказ', full_low):
+                findings.append({"clause": "Контроль Заказчика (ст. 717 ГК РФ)", "risk": "ЖЁЛТЫЙ (Нет права на немотивированный отказ)", "quote": "Текст договора", "reason": "Не зафиксировано право Заказчика на односторонний отказ по ст. 717 ГК РФ.", "fix": "Закрепить право Заказчика на отказ от договора с уведомлением за 5–10 дней."})
+        if re.search(r'замен\w+[^.;]{0,120}(?:независимо\s+от\s+удаленност|в\s+течение\s+[1-7]\s+календарн)', full_low):
+            findings.append({"clause": "Раздел Гарантии", "risk": "ЖЁЛТЫЙ (Невыполнимый срок гарантийной замены)", "quote": "Условие о замене дефектного товара в сжатый срок независимо от удалённости объекта", "reason": "Срок замены 1–7 дней нереалистичен для удалённых объектов (ЯНАО, Амурская обл.).", "fix": "Установить срок замены 15–30 календарных дней с учётом транспортного плеча."})
+
         vat_m = re.search(r'(\d[\d\s]{4,18}(?:[.,]\d+)?)\s*(?:\([^)]+\)\s*)?руб[^.;]{0,45}в\s+том\s+числе\s+ндс\s*(\d{1,2})\s*%[^0-9]{0,15}(\d[\d\s]{3,18}(?:[.,]\d+)?)\s*руб', full_low)
         if vat_m:
             tot_s = float(re.sub(r'\s+', '', vat_m.group(1)).replace(",", "."))
@@ -1005,7 +1020,7 @@ class MXMemory:
             p_exp_dt = datetime(exp_y, exp_m, min(p_d, 28))
             if d_sign_dt > p_exp_dt:
                 findings.append({"clause": "Преамбула (Полномочия)", "risk": "КРАСНЫЙ (Ст. 183, 186 ГК РФ Просроченная доверенность)", "quote": poa_dt_m.group(0), "reason": f"Доверенность истекла {p_exp_dt.strftime('%d.%m.%Y')}, а договор подписывается {d_sign_dt.strftime('%d.%m.%Y')}.", "fix": "Заменить на действующую доверенность или подпись директора по Уставу."})
-        sup_terms = set(re.findall(r'(?:срок\s+поставки|поставка\s+осуществляется\s+в\s+течение)[^0-9]{0,25}(\d+\s+(?:рабоч\w+|календарн\w+)\s+дн)', full_low))
+        sup_terms = set(re.findall(r'(?:срок\s+поставки|поставка\s+осуществляется)[^0-9]{0,45}(\d+\s+(?:рабоч\w+|календарн\w+)\s+дн)', full_low))
         if len(sup_terms) > 1:
             findings.append({"clause": "Раздел Сроки поставки", "risk": "ЖЁЛТЫЙ (Противоречие сроков при копипасте)", "quote": "; ".join(sorted(sup_terms)), "reason": "В тексте договора указаны разные противоречивые сроки поставки.", "fix": "Унифицировать срок поставки во всех пунктах договора."})
         for idx, sent in enumerate(_safe_split_sentences(text or ""), 1):
