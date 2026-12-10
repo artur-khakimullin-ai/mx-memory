@@ -380,11 +380,17 @@ with tab_user:
                     st.error("; ".join(v_errs))
                 else:
                     st.success("Реквизиты проверены и сохранены!")
-
+        with st.expander("Корпоративный Плейбук (стандарты вашей компании)", expanded=False):
+            cur_pb = mem.get_playbook(user_id)
+            pb_adv = st.number_input("Лимит аванса без БГ (руб.):", value=float(cur_pb["max_adv_no_bg"]), step=1000000.0)
+            pb_days = st.number_input("Минимальная отсрочка оплаты (дней):", value=int(cur_pb["min_pay_days"]), step=1)
+            pb_pen = st.number_input("Макс. ставка пени на нас (% в день):", value=float(cur_pb["max_our_penalty"]), step=0.01, format="%.2f")
+            if st.button("Сохранить стандарты Плейбука", use_container_width=True):
+                mem.save_playbook(user_id, pb_adv, pb_days, pb_pen)
+                st.success("Корпоративный Плейбук сохранён!")
   
-
-
     with col_right:
+
         st.markdown("**2. Аналитический отчёт и Протокол разногласий**")
         cur_w = st.session_state.get("mx_doc_warnings", [])
         cur_f = st.session_state.get("mx_audit_findings", [])
