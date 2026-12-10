@@ -88,9 +88,10 @@ mem = get_engine()
 if "mx_contour" not in st.session_state:
     st.session_state["mx_contour"] = f"private_{uuid.uuid4().hex[:10]}"
 user_id = st.session_state["mx_contour"]
-if not all(hasattr(mem, m) for m in ("sync_rf_norms", "audit_sanctions_and_risks", "_RISK_MATRIX", "run_core_stress_test", "build_implementation_passport_docx", "check_trial_and_license")):
+if not any("pay-when-paid" in r[0] for r in getattr(mem, "_RISK_MATRIX", [])):
     st.cache_resource.clear()
     mem = get_engine()
+
 
 
 
