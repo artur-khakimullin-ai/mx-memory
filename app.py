@@ -76,7 +76,23 @@ st.markdown("""
   .mx-tbl { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 1.45; background: #FFFFFF; margin-top: 8px; }
   .mx-tbl th { background: #F2F0E9; text-align: left; padding: 10px 12px; border: 1px solid #E5E2D9; font-weight: 700; }
   .mx-tbl td { padding: 9px 12px; border: 1px solid #E5E2D9; vertical-align: top; }
+  .mx-card { box-shadow: 0 1px 3px rgba(20,20,19,0.04) !important; }
+  div[role="radiogroup"] { background: #F2F0E9 !important; padding: 4px !important; border-radius: 12px !important; border: 1px solid #E5E2D9 !important; gap: 4px !important; }
+  div[role="radiogroup"] label { background: transparent !important; border-radius: 9px !important; padding: 6px 14px !important; margin: 0 !important; transition: all 0.15s ease !important; border: 1px solid transparent !important; }
+  div[role="radiogroup"] label:has(input:checked) { background: #FFFFFF !important; border-color: #D97757 !important; box-shadow: 0 1px 3px rgba(217,119,87,0.18) !important; }
+  div[role="radiogroup"] label:has(input:checked) p { color: #D97757 !important; font-weight: 700 !important; }
+  div[role="radiogroup"] label > div:first-child { display: none !important; }
+  .mx-title { font-family: Georgia, "Times New Roman", serif !important; letter-spacing: -0.01em !important; }
+  textarea:focus, input:focus { border-color: #D97757 !important; box-shadow: 0 0 0 3px rgba(217, 119, 87, 0.14) !important; outline: none !important; }
+  div.stButton > button { transition: all 0.16s ease !important; }
+  div.stButton > button[kind="primary"]:hover { background-color: #C56546 !important; transform: translateY(-1px); box-shadow: 0 4px 10px rgba(217, 119, 87, 0.25) !important; }
+  .mx-pill-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .mx-pill { background: #FFFFFF; border: 1px solid #E5E2D9; border-radius: 8px; padding: 5px 12px; font-size: 12.5px; font-weight: 600; }
+  .mx-pill-red { border-left: 3px solid #C62828; color: #991B1B !important; background: #FEF2F2; }
+  .mx-pill-amber { border-left: 3px solid #D97706; color: #92400E !important; background: #FFFBEB; }
 </style>
+
+
 
 """, unsafe_allow_html=True)
 
@@ -114,73 +130,58 @@ st.markdown(f"""
 """, unsafe_allow_html=True)
 
 
-if st.button("Обновить базу РФ (ЦБ РФ • Кодексы ГК/ГПК/АПК/ЖК • Позиции ВС/КС РФ)", use_container_width=True):
+nav1, nav2, nav3 = st.columns([1.2, 1.2, 1.1])
+if nav1.button("О системе и архитектуре", use_container_width=True):
+    st.session_state["mx_show_about"] = not st.session_state.get("mx_show_about", False)
+    st.session_state["mx_show_psi"] = False
+if nav2.button("Паспорт ИБ и методика ПСИ", use_container_width=True):
+    st.session_state["mx_show_psi"] = not st.session_state.get("mx_show_psi", False)
+    st.session_state["mx_show_about"] = False
+if nav3.button("Обновить нормы и ставки РФ", use_container_width=True):
     st.cache_resource.clear()
     mem = get_engine()
     st.session_state["rf_state"] = mem.sync_rf_norms(user_id=user_id, force=True)
-    st.success("База кодексов РФ, позиций высших судов, ключевой ставки и курсов ЦБ РФ обновлена.")
+    st.toast("База кодексов РФ, ключевая ставка и курсы ЦБ обновлены.")
     st.rerun()
 
+if st.session_state.get("mx_show_about"):
+    with st.container(border=True):
+        st.markdown("""
+        ### Суверенный детерминированный движок MX-Memory (Патент ФИПС № 2026600164)
+        **MX-Memory** — математический анализатор договоров, спецификаций ТЗ и смет **без облачных нейросетей и GPU** (100% локально на офисном CPU, соответствие 152-ФЗ и 187-ФЗ):
+        * **Деонтическая математика отрицаний ($D_k = (-1)^n \cdot d_0$):** распознаёт отказ от налоговой оговорки (`ст. 54.1 НК РФ`), двойные отрицания вины кредитора (`ст. 406 ГК РФ`) и скрытую отмену защитных прав Заказчика (`ст. 715, 717 ГК РФ`).
+        * **Граф версионности и Паспорт сделки:** склеивает цепочки *Договор + ДС + Спецификации*, ловит просрочку задним числом, истекшие БГ, превышение лимитов доверенностей (`ст. 174, 183 ГК РФ`) и подмену инженерных параметров ТЗ (`сталь`, `PN`, `Ex`).
+        * **Протокол разногласий в `.DOCX` с штампом `SHA-256`:** формирует готовую таблицу с встречными формулировками Покупателя/Заказчика и криптографическим хэшем целостности.
+        """)
+        st.markdown("""
+        <table class="mx-tbl">
+          <thead>
+            <tr>
+              <th style="width:20%;">Критерий</th>
+              <th style="width:26%;">Правовые базы и ЭДО</th>
+              <th style="width:25%;">Облачные нейросети (LLM)</th>
+              <th style="width:29%;">MX-Memory (ФИПС № 2026600164)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><b>Точность аудита</b></td><td>Только поиск законов без проверки ваших ТЗ и расчётов.</td><td>Галлюцинации, потеря частицы «не», ошибки в длинных таблицах.</td><td><b>100% детерминизм:</b> граф версий + деонтика + валидация ИНН/БИК/НДС.</td></tr>
+            <tr><td><b>Безопасность ИБ</b></td><td>Облачные ЭДО выводят данные за периметр.</td><td>Запрещены СБ из-за утечки коммерческой тайны.</td><td><b>100% Air-Gap / CPU-only:</b> ни один байт не покидает ПК или сервер.</td></tr>
+          </tbody>
+        </table>
+        """, unsafe_allow_html=True)
 
+if st.session_state.get("mx_show_psi"):
+    with st.container(border=True):
+        st.code(mem.get_implementation_passport_text(), language=None)
+        st.download_button(
+            "Скачать Паспорт внедрения и методику ПСИ (.DOCX)",
+            data=mem.build_implementation_passport_docx(),
+            file_name=f"Pasport_Vnedreniya_PSI_MX_Memory_{datetime.now().strftime('%Y%m%d')}.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            type="primary",
+            use_container_width=True
+        )
 
-with st.expander("Инструкция: почему MX-Memory сильнее нейросетей и аналогов (Доказательства для ИБ, юристов и инженеров)", expanded=False):
-    st.markdown("""
-    ### Суверенный детерминированный движок MX-Memory (Патент ФИПС № 2026600164)
-    **MX-Memory** — это математический и лингвистический анализатор нового поколения **без облачных нейросетей и дорогих видеокарт (GPU)**. Система за **0,15 секунды** на обычном офисном процессоре (`CPU-only`) проверяет многостраничные договоры, сметы Excel и технические задания (ТЗ) внутри закрытого контура предприятия (152-ФЗ, 187-ФЗ):
-    1. **Деонтическая математика отрицаний (знак модальности $D_k = (-1)^n \cdot d_0$):** в отличие от языковых моделей, которые теряют частицу «не» и предлог «без», ядро математически вычисляет силу каждого пункта. Система мгновенно распознаёт прямой отказ от налоговой оговорки (*«ст. 54.1 НК РФ не применяется»* → $D = -1$) и двойное отрицание вины кредитора (*«задержка РД не освобождает от пени»* → $D = +1$).
-    2. **Параметрический инженерный `Diff` ТЗ и ГОСТ:** построчно сверяет исходную спецификацию с версией контрагента и выносит в красную зону подмену марок стали (`03Х17Н14М3` → `20Л`), снижение давления (`PN 160` → `PN 16`), температуры (`-196 °C` → `-40 °C`), класса взрывозащиты (`1Ex db` → `Ex ec`) и ресурса в моточасах.
-    3. **Матрица промышленных и финансовых рисков (24 контура проверки РФ):** пересчитывает скрытые неустойки (включая маскировку под «коммерческий кредит») в годовые проценты относительно актуальной ставки ЦБ РФ (`16.0%`), проверяет контрольные цифры ИНН/БИК контрагента прямо внутри текста по алгоритму ФНС, ловит аванс без банковской гарантии, ОПО без СРО/НАКС, ГОЗ (`275-ФЗ`) без ОБС, автоприёмку `КС-2/КС-3`, перевод долга (`ст. 391 ГК РФ`) и конфликты Инкотермс `DDP`.
-    4. **Готовый Протокол разногласий в `.DOCX` с штампом `SHA-256`:** в один клик формирует юридически выверенную таблицу разногласий с реквизитами вашей компании и вшивает в колонтитул криптографический хэш целостности.
-    """)
-    st.markdown("""
-    <table class="mx-tbl">
-      <thead>
-        <tr>
-          <th style="width:19%;">Критерий оценки</th>
-          <th style="width:27%;">Российские правовые базы, ЭДО и учётные системы</th>
-          <th style="width:25%;">Облачные нейросети и западные LLM-системы</th>
-          <th style="width:29%;">MX-Memory (Россия • ФИПС № 2026600164)</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td><b>1. Инженерный и юридический аудит</b></td>
-          <td>Хранят архивы законов, но не проверяют ваши ТЗ на подмену стали, `PN`, `Ex`, ИНН контрагента и не строят Протокол разногласий.</td>
-          <td>Выдумывают несуществующие ГОСТы и дела (риск штрафа по ст. 119 АПК РФ), путают двойные отрицания и сбиваются на длинных таблицах.</td>
-          <td><b>100% детерминизм (0% галлюцинаций):</b> попредложный `Diff` ТЗ + 24 правила кодексов РФ + проверка ИНН контрагента + `.DOCX` с `SHA-256`.</td>
-        </tr>
-        <tr>
-          <td><b>2. Безопасность (152-ФЗ и гостайна)</b></td>
-          <td>Локальные версии требуют сложного серверного внедрения; облачные ЭДО передают данные наружу.</td>
-          <td><b>Категорически запрещены СБ</b> в нефтегазе, ОПК и банках из-за утечки коммерческой тайны на внешние серверы.</td>
-          <td><b>100% Air-Gap / On-Premise:</b> ни один байт не покидает ПК или локальный сервер предприятия.</td>
-        </tr>
-        <tr>
-          <td><b>3. Затраты на железо и лицензии</b></td>
-          <td>От 15 000 до 45 000 ₽/мес за каждое рабочее место + платные модули интеграции.</td>
-          <td>Серверы с GPU стоят от 2 до 5 млн ₽, а облачные API сжигают бюджет на каждый запрос.</td>
-          <td><b>Работает на любом офисном CPU без GPU:</b> 0 ₽ на видеокарты и токены, скорость проверки 500 сценариев — 0,15 сек.</td>
-        </tr>
-      </tbody>
-    </table>
-    """, unsafe_allow_html=True)
-    st.markdown("""
-    ---
-    ### Доказанная точность: 16 из 16 ловушек в промышленном мегатесте «Титан-Арктика СПГ»
-    * **Финансовые и налоговые диверсии:** разоблачение маскировки пени `0,22%` и `0,3%` в день под «коммерческий кредит» (`80,3%` и `109,5%` годовых против порога ЦБ РФ), блокировка отказа от налоговой оговорки (`ст. 54.1 НК РФ`), валютной наценки `+5,5%` (`ст. 317 ГК РФ`) и удержания неотработанного аванса (`ст. 1102 ГК РФ`).
-    * **Защита от юридических закладок:** выявление неверной контрольной цифры в ИНН контрагента прямо в тексте, подписания филиалом по устному распоряжению (`ст. 55, 183, 185 ГК РФ`), ничтожного перевода долга (`ст. 391 ГК РФ`), автоприёмки `КС-2/КС-3` за 2 дня (`ст. 753 ГК РФ`) и передачи споров в закрытый третейский суд.
-    """, unsafe_allow_html=True)
-
-with st.expander("Паспорт внедрения и методика приёмо-сдаточных испытаний (ПСИ) • Для службы ИБ и юрдепартамента", expanded=False):
-    st.code(mem.get_implementation_passport_text(), language=None)
-    st.download_button(
-        "Скачать Паспорт внедрения и методику ПСИ (.DOCX)",
-        data=mem.build_implementation_passport_docx(),
-        file_name=f"Pasport_Vnedreniya_PSI_MX_Memory_{datetime.now().strftime('%Y%m%d')}.docx",
-        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        type="primary",
-        use_container_width=True
-    )
 tab_user, tab_chrono, tab_pro = st.tabs([
 
     "Поиск по файлам и дискам",
@@ -210,13 +211,15 @@ with tab_user:
     col_left, col_right = st.columns([1.05, 1.25], gap="medium")
 
     with col_left:
-        st.markdown("**1. Запрос или задача (текстом или голосом)**")
+        st.markdown("**1. Выберите вашу роль в договоре и задайте задачу**")
         role_ui = st.radio(
             "Ваша роль в договоре:",
             ["Я Подрядчик / Поставщик", "Я Заказчик / Покупатель"],
             horizontal=True,
+            label_visibility="collapsed",
             key="mx_party_role_ui"
         )
+
         p_role_code = "customer" if "Заказчик" in role_ui else "contractor"
         st.components.v1.html("""
 
@@ -267,14 +270,17 @@ with tab_user:
                 if res_doc.get("findings"):
                     st.session_state["mx_audit_findings"] = res_doc["findings"]
                 st.rerun()
-        if b_clr.button("Очистить", use_container_width=True):
+        if b_clr.button("Очистить всё и кэш", use_container_width=True):
+            st.cache_resource.clear()
             mem.clear_user_data(user_id)
             st.session_state["file_blobs"] = {}
             st.session_state["mx_doc_editor"] = ""
             st.session_state["mx_doc_warnings"] = []
             st.session_state["mx_audit_findings"] = []
+            st.session_state["show_share_box"] = False
             st.session_state["mx_reset_ver"] = rst_v + 1
             st.rerun()
+
 
 
 
@@ -332,9 +338,24 @@ with tab_user:
                     use_container_width=True
                 )
     with col_right:
-
         st.markdown("**2. Результат и редактор документа (с подсветкой рисков)**")
-        for w_item in st.session_state.get("mx_doc_warnings", []):
+        cur_w = st.session_state.get("mx_doc_warnings", [])
+        if cur_w:
+            red_c = sum(1 for x in cur_w if x.get("level") == "red")
+            amb_c = len(cur_w) - red_c
+            st.markdown(f"<div class='mx-pill-bar'><span class='mx-pill mx-pill-red'>Критичных рисков: {red_c}</span><span class='mx-pill mx-pill-amber'>Предупреждений: {amb_c}</span></div>", unsafe_allow_html=True)
+            if st.session_state.get("mx_audit_findings"):
+                st.download_button(
+                    "Скачать готовый Протокол разногласий (.DOCX с SHA-256)",
+                    data=mem.build_disagreement_protocol_docx(st.session_state["mx_audit_findings"], user_id=user_id),
+                    file_name=f"Protokol_Raznoglasiy_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    type="primary",
+                    use_container_width=True,
+                    key="top_proto_dl"
+                )
+        for w_item in cur_w:
+
             bg_c = "#FEE2E2" if w_item.get("level") == "red" else "#FEF3C7"
             bd_c = "#C62828" if w_item.get("level") == "red" else "#D97706"
             w_t, w_d = html.escape(str(w_item.get("title", ""))), html.escape(str(w_item.get("detail", "")))
