@@ -198,18 +198,8 @@ with tab_user:
         st.session_state["mx_doc_editor"] = ""
     if "mx_doc_warnings" not in st.session_state:
         st.session_state["mx_doc_warnings"] = []
-    lic_st = mem.check_trial_and_license(user_id, consume=False)
+    col_left, col_right = st.columns([1.0, 1.3], gap="large")
 
-
-    lc1, lc2, lc3 = st.columns([2.2, 1.5, 0.8])
-    lc1.info(f"**{lic_st['status']}** • ID контура: `{mem.get_hardware_id()}`")
-    in_key = lc2.text_input("Ключ лицензии:", label_visibility="collapsed", placeholder="Введите ключ MXPRO-... для снятия лимита")
-    if lc3.button("Активировать", use_container_width=True) and in_key.strip():
-        act_r = mem.activate_license_key(user_id, in_key)
-        st.success(act_r["msg"]) if act_r["valid"] else st.error(act_r["msg"])
-        st.rerun()
-
-    col_left, col_right = st.columns([1.05, 1.25], gap="medium")
 
     with col_left:
         st.markdown("**1. Выберите вашу роль в договоре и задайте задачу**")
@@ -299,8 +289,10 @@ with tab_user:
                 prefix = "Проверь документ на риски" if mode_ui.startswith("1.") else (q_main.strip() or "Проверь документ")
                 full_prompt = f"{prefix} ({q_main.strip()}):\n{attached_material}" if (q_main.strip() and attached_material and mode_ui.startswith("1.")) else (f"{prefix}:\n{attached_material}" if attached_material else q_main.strip())
                 if full_prompt.strip():
+                    st.session_state["mx_raw_contract"] = attached_material or q_main.strip()
                     res_doc = mem.draft_or_audit_document(full_prompt, user_id=user_id, party_role=p_role_code)
                     st.session_state["mx_doc_editor"] = res_doc["text"]
+
                     st.session_state["mx_doc_warnings"] = res_doc["warnings"]
                     st.session_state["mx_audit_findings"] = res_doc.get("findings", [])
                     st.rerun()
@@ -312,11 +304,13 @@ with tab_user:
             mem.clear_user_data(user_id)
             st.session_state["file_blobs"] = {}
             st.session_state["mx_doc_editor"] = ""
+            st.session_state["mx_raw_contract"] = ""
             st.session_state["mx_doc_warnings"] = []
             st.session_state["mx_audit_findings"] = []
             st.session_state["show_share_box"] = False
             st.session_state["mx_reset_ver"] = rst_v + 1
             st.rerun()
+
 
 
 
@@ -338,32 +332,83 @@ with tab_user:
                 st.error("; ".join(v_errs)) if v_errs else st.success("Реквизиты проверены и сохранены!")
     with col_right:
 
-        st.markdown("**2. Результат и редактор документа (с подсветкой рисков)**")
+    with col_right:
+        st.markdown("**2. Аналитический отчёт и Протокол разногласий**")
         cur_w = st.session_state.get("mx_doc_warnings", [])
+        cur_f = st.session_state.get("mx_audit_findings", [])
         if cur_w:
             red_c = sum(1 for x in cur_w if x.get("level") == "red")
             amb_c = len(cur_w) - red_c
-            st.markdown(f"<div class='mx-pill-bar'><span class='mx-pill mx-pill-red'>Критичных рисков: {red_c}</span><span class='mx-pill mx-pill-amber'>Предупреждений: {amb_c}</span></div>", unsafe_allow_html=True)
-            if st.session_state.get("mx_audit_findings"):
-                st.download_button(
-                    "Скачать готовый Протокол разногласий (.DOCX с SHA-256)",
-                    data=mem.build_disagreement_protocol_docx(st.session_state["mx_audit_findings"], user_id=user_id),
+            c_m1, c_m2, c_m3 = st.columns([1, 1, 1.6])
+            c_m1.markdown(f"<div class='mx-pill mx-pill-red' style='text-align:center;'>Критичных: <b>{red_c}</b></div>", unsafe_allow_html=True)
+            c_m2.markdown(f"<div class='mx-pill mx-pill-amber' style='text-align:center;'>Внимание: <b>{amb_c}</b></div>", unsafe_allow_html=True)
+            if cur_f:
+                c_m3.download_button(
+                    "Скачать Протокол (.DOCX)",
+                    data=mem.build_disagreement_protocol_docx(cur_f, user_id=user_id),
                     file_name=f"Protokol_Raznoglasiy_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     type="primary",
                     use_container_width=True,
                     key="top_proto_dl"
                 )
-        for w_item in cur_w:
+        art_tab1, art_tab2, art_tab3 = st.tabs(["Карточки рисков", "Текст договора (подсветка и правка)", "Сводный отчёт"])
+        with art_tab2:
+            raw_c = st.session_state.get("mx_raw_contract", "")
+            if not raw_c:
+                st.info("Загрузите договор слева, чтобы увидеть текст с подсветкой опасных мест и применить автоправку.")
+            else:
+                if cur_f and st.button("Применить все безопасные редакции Заказчика в текст", type="primary", use_container_width=True):
+                    patched_txt = raw_c
+                    for it in cur_f:
+                        q_str, f_str = it.get("quote", "").strip(), it.get("fix", "").strip()
+                        if len(q_str) > 15 and q_str in patched_txt and f_str:
+                            patched_txt = patched_txt.replace(q_str, f"{f_str} [ИСПРАВЛЕНО MX-MEMORY]")
+                    st.session_state["mx_raw_contract"] = patched_txt
+                    st.toast("Опасные пункты заменены на безопасные редакции Заказчика!")
+                    st.rerun()
+                hl_html = html.escape(raw_c)
+                for it in cur_f:
+                    q_esc = html.escape(it.get("quote", "").strip())
+                    if len(q_esc) > 15 and q_esc in hl_html:
+                        is_r = "КРАСН" in it.get("risk", "") or "КРИТИЧ" in it.get("risk", "")
+                        mk_bg = "#FEE2E2" if is_r else "#FEF3C7"
+                        mk_bd = "#C62828" if is_r else "#D97706"
+                        hl_html = hl_html.replace(q_esc, f"<mark style='background:{mk_bg}; border-bottom:2px solid {mk_bd}; padding:1px 4px; border-radius:4px;' title='{html.escape(it.get('risk', ''))}'>{q_esc}</mark>")
+                st.markdown(f"<div class='mx-card' style='max-height:280px; overflow-y:auto; white-space:pre-wrap; font-size:13px; line-height:1.55;'>{hl_html}</div>", unsafe_allow_html=True)
+                new_raw = st.text_area("Ручная правка текста договора:", value=raw_c, height=180, key=f"raw_ed_{rst_v}")
+                st.session_state["mx_raw_contract"] = new_raw
+                st.download_button("Скачать исправленный договор (.DOCX)", data=mem.build_docx_with_logo(new_raw), file_name=f"Dogovor_Ispravlenny_{datetime.now().strftime('%Y%m%d_%H%M')}.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", use_container_width=True)
+        with art_tab1:
 
-            bg_c = "#FEE2E2" if w_item.get("level") == "red" else "#FEF3C7"
-            bd_c = "#C62828" if w_item.get("level") == "red" else "#D97706"
-            w_t, w_d = html.escape(str(w_item.get("title", ""))), html.escape(str(w_item.get("detail", "")))
-            st.markdown(f"<div style='background:{bg_c}; border-left:4px solid {bd_c}; border-radius:8px; padding:7px 11px; margin-bottom:6px; font-size:12.5px;'><b>{w_t}:</b> {w_d}</div>", unsafe_allow_html=True)
+            if not cur_f and not cur_w:
+                st.markdown("""
+                <div class="mx-card" style="text-align:center; padding:36px 20px; border:1px dashed #D5D2C8; background:#FAF9F5 !important;">
+                  <div style="font-size:15px; font-weight:700; color:#141413; margin-bottom:6px;">Рабочая область готова к аудиту</div>
+                  <div style="font-size:13px; color:#5E5D59;">Загрузите договор, пакет ДС или две редакции сметы слева — здесь появятся карточки выявленных рисков с готовыми формулировками для Протокола разногласий.</div>
+                </div>
+                """, unsafe_allow_html=True)
+            for item in cur_f:
+                is_r = "КРАСН" in item.get("risk", "") or "КРИТИЧ" in item.get("risk", "")
+                bd_c = "#C62828" if is_r else "#D97706"
+                bg_badge = "#FEE2E2" if is_r else "#FEF3C7"
+                txt_badge = "#991B1B" if is_r else "#92400E"
+                st.markdown(f"""
+                <div class="mx-card" style="border-left:4px solid {bd_c}; padding:12px 16px; margin-bottom:10px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+                    <span style="font-weight:700; font-size:13.5px;">{html.escape(str(item.get('clause', '')))}</span>
+                    <span style="background:{bg_badge}; color:{txt_badge} !important; font-size:11px; font-weight:700; padding:2px 8px; border-radius:6px;">{html.escape(str(item.get('risk', '')))}</span>
+                  </div>
+                  <div style="background:#FAF9F5; border-left:2px solid #D5D2C8; padding:6px 10px; font-size:12.5px; color:#5E5D59 !important; margin-bottom:8px; border-radius:4px;">«{html.escape(str(item.get('quote', '')))}»</div>
+                  <div style="font-size:13px; margin-bottom:6px;"><b>Риск:</b> {html.escape(str(item.get('reason', '')))}</div>
+                  <div style="font-size:12.5px; color:#1E7E34 !important; background:#F0FDF4; padding:6px 10px; border-radius:6px;"><b>Редакция Заказчика:</b> {html.escape(str(item.get('fix', '')))}</div>
+                </div>
+                """, unsafe_allow_html=True)
+        with art_tab3:
+            edited_doc = st.text_area("Редактор документа:", value=st.session_state.get("mx_doc_editor", ""), height=340, key=f"ed_out_{rst_v}", label_visibility="collapsed", placeholder="Здесь появится полный текстовый отчёт. Вы можете отредактировать любой абзац перед выгрузкой...")
+            st.session_state["mx_doc_editor"] = edited_doc
 
 
-        edited_doc = st.text_area("Редактор документа:", value=st.session_state.get("mx_doc_editor", ""), height=320, key=f"ed_out_{rst_v}", label_visibility="collapsed", placeholder="Здесь появится готовый документ или отчёт. Вы можете свободно редактировать любой абзац...")
-        st.session_state["mx_doc_editor"] = edited_doc
 
         if edited_doc.strip():
             docx_bytes = mem.build_docx_with_logo(edited_doc)
