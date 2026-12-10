@@ -756,7 +756,7 @@ class MXMemory:
         return state
 
 
-    def draft_or_audit_document(self, query: str, user_id: str = "default", party_role: str = "contractor") -> Dict[str, Any]:
+    def draft_or_audit_document(self, query: str, user_id: str = "default", party_role: str = "contractor", industry: str = "auto") -> Dict[str, Any]:
         q = (query or "").strip()
         q_low = q.lower()
         prof = self.get_company_profile(user_id)
@@ -789,7 +789,7 @@ class MXMemory:
             parts_d = re.split(r'(?:контрагент\s+прислал\s+правку|редакция\s+контрагента|стало)[:\s]*', q, maxsplit=1, flags=re.I)
             orig_p = re.sub(r'^.*?(?:исходнике\s+было|исходный\s+текст|было)[:\s]*', '', parts_d[0], flags=re.I).strip(' "«»')
             rev_p = parts_d[1].strip(' "«»') if len(parts_d) > 1 else q
-            findings = self.audit_sanctions_and_risks(rev_p, user_id=user_id)
+            findings = self.audit_sanctions_and_risks(q, user_id=user_id, party_role=party_role, industry=industry) if (is_audit or len(q) > 120) else []
             for d in self.compare_contract_versions(orig_p, rev_p):
                 findings.insert(0, {"clause": d["clause"], "risk": d["risk"], "quote": d["new_text"], "reason": f"Подмена (Было: {d['old_text']})", "fix": "Вернуть исходную редакцию ТЗ/договора (ст. 406, 709 ГК РФ)."})
             doc_text = f"ИНЖЕНЕРНЫЙ И ЮРИДИЧЕСКИЙ DIFF ({rf['date']} • Ставка ЦБ: {rf.get('key_rate', 16.0)}%)\n\n" + "\n".join(f"• {x['clause']} [{x['risk']}]: {x['quote']}\n  Анализ: {x['reason']}\n  Протокол разногласий: {x['fix']}\n" for x in findings)
@@ -1176,7 +1176,7 @@ class MXMemory:
                 }
         return None
 
-    def audit_sanctions_and_risks(self, text: str, user_id: str = "default", party_role: str = "contractor") -> List[Dict[str, str]]:
+    def audit_sanctions_and_risks(self, text: str, user_id: str = "default", party_role: str = "contractor", industry: str = "auto") -> List[Dict[str, str]]:
 
         rf_row = self.conn.execute("SELECT payload_json FROM normative_cache WHERE cache_key='rf_state'").fetchone()
         key_rate = json.loads(rf_row[0]).get("key_rate", 16.0) if rf_row else 16.0
@@ -1288,6 +1288,11 @@ class MXMemory:
             for inc_re, exc_re, r_lvl, r_why, r_fix in self._RISK_MATRIX:
                 if "54\\.1" in inc_re or (inc_re == r'аванс' and ((adv_m and lim_m) or "КРАСНЫЙ (Авансирование без БГ)" in seen_rules)):
                     continue
+                if industry == "it" and any(k in r_lvl for k in ("ПЛК", "СРО", "НАКС", "ОПО", "СМР", "ПНР", "ПИР", "ГГЭ", "BIM", "DDP", "давальческ")):
+                    continue
+                if industry in ("supply", "epc") and any(k in r_lvl for k in ("ПИР", "ГГЭ", "BIM")):
+                    continue
+
 
                 if "опо|нпз" in inc_re and has_doc_sro:
                     continue
