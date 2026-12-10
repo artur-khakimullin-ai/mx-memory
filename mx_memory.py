@@ -1408,11 +1408,19 @@ class MXMemory:
         r_h.bold = True
         r_h.font.name = "Arial"
         r_h.font.size = Pt(12)
+        from docx.oxml import parse_xml
+        from docx.oxml.ns import nsdecls
         tbl = doc.add_table(rows=1, cols=4)
         tbl.style = "Table Grid"
         headers = ["Пункт", "Редакция контрагента", "Выявленный риск и норма РФ", "Предлагаемая редакция"]
         for c_i, h_txt in enumerate(headers):
-            tbl.rows[0].cells[c_i].text = h_txt
+            cell = tbl.rows[0].cells[c_i]
+            cell._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="F2F0E9"/>'))
+            p = cell.paragraphs[0]
+            r = p.add_run(h_txt)
+            r.bold = True
+            r.font.name = "Arial"
+            r.font.size = Pt(9.5)
         digest_src = []
         for item in findings:
             row = tbl.add_row().cells
@@ -1420,9 +1428,21 @@ class MXMemory:
             c1 = item.get("quote") or item.get("new_text", "")
             c2 = f"{item.get('risk', '')}: {item.get('reason') or item.get('old_text', '')}"
             c3 = item.get("fix", "Исключить или привести в соответствие с ГК РФ.")
-            row[0].text, row[1].text, row[2].text, row[3].text = c0, c1, c2, c3
+            for idx_c, val_txt in enumerate((c0, c1, c2, c3)):
+                p_c = row[idx_c].paragraphs[0]
+                r_c = p_c.add_run(val_txt)
+                r_c.font.name = "Arial"
+                r_c.font.size = Pt(9)
+                if idx_c == 2 and ("КРАСН" in c2 or "КРИТИЧ" in c2):
+                    row[idx_c]._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="FEE2E2"/>'))
+                elif idx_c == 3:
+                    row[idx_c]._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="F0FDF4"/>'))
             digest_src.append(f"{c0}|{c1}|{c2}|{c3}")
+        p_sign = doc.add_paragraph("\nПОДПИСИ СТОРОН:\n\nОт имени Заказчика / Покупателя: ___________________ / ___________________ /\n\nОт имени Контрагента: ___________________ / ___________________ /")
+        p_sign.runs[0].font.name = "Arial"
+        p_sign.runs[0].font.size = Pt(9.5)
         doc_sha = self._sha256("\n".join(digest_src) or org)
+
         for section in doc.sections:
             fp = section.footer.paragraphs[0]
             fp.alignment = WD_ALIGN_PARAGRAPH.LEFT
