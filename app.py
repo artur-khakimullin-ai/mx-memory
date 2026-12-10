@@ -1,4 +1,5 @@
 import os
+import re
 import html
 import uuid 
 import json 
@@ -243,7 +244,7 @@ with tab_user:
           }
         </script>
         """, height=44)
-        rst_v = st.session_state.get("mx_reset_ver", 0)
+       
         rst_v = st.session_state.get("mx_reset_ver", 0)
         mode_ui = st.selectbox(
             "Что нужно сделать (быстрый сценарий):",
