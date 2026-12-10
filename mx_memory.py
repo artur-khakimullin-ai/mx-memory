@@ -549,9 +549,21 @@ class MXMemory:
                 total += 1
         self.conn.commit()
         return stats
-    @staticmethod
 
-    def extract_any_text(file_path_or_buf, file_name: str = "") -> str:
+    _OCR_ENGINE = None
+
+    @classmethod
+    def _get_ocr_engine(cls):
+        if cls._OCR_ENGINE is None:
+            try:
+                from rapidocr_onnxruntime import RapidOCR
+                cls._OCR_ENGINE = RapidOCR()
+            except Exception:
+                cls._OCR_ENGINE = False
+        return cls._OCR_ENGINE if cls._OCR_ENGINE is not False else None
+
+    @classmethod
+    def extract_any_text(cls, file_path_or_buf, file_name: str = "") -> str:
         name = (file_name or (file_path_or_buf if isinstance(file_path_or_buf, str) else getattr(file_path_or_buf, "name", ""))).lower()
         try:
             if name.endswith((".docx", ".xlsx")) and zipfile.is_zipfile(file_path_or_buf):
@@ -564,9 +576,18 @@ class MXMemory:
                 if hasattr(file_path_or_buf, "seek"):
                     file_path_or_buf.seek(0)
             if name.endswith(".docx"):
-
                 doc = Document(file_path_or_buf)
-                parts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+                parts = []
+                w_ns = "{http://openxmlformats.org}"
+                for p in doc.paragraphs:
+                    ins_txt = "".join(t.text for t in p._element.findall(f".//{w_ns}ins//{w_ns}t") if t.text)
+                    del_txt = "".join(t.text for t in p._element.findall(f".//{w_ns}delText") if t.text)
+                    base_t = p.text.strip()
+                    if ins_txt or del_txt:
+                        mark = f" [ПРАВКА РЕЦЕНЗИРОВАНИЯ: удалено «{del_txt}» → вставлено «{ins_txt}»]"
+                        parts.append((base_t + mark).strip())
+                    elif base_t:
+                        parts.append(base_t)
                 for tbl in doc.tables:
                     for row in tbl.rows:
                         parts.append(" — ".join(c.text.strip() for c in row.cells if c.text.strip()) + ".")
@@ -578,7 +599,6 @@ class MXMemory:
                     if any(k in sh.lower() for k in ("матриц", "чек-лист", "чеклист", "справочник")):
                         continue
                     ws = wb[sh]
-
                     rows = list(ws.iter_rows(values_only=True))
                     if not rows:
                         continue
@@ -589,13 +609,41 @@ class MXMemory:
                             lines.append(f"Лист {sh}, строка {r_idx}: " + ", ".join(pairs) + ".")
                 return "\n".join(lines)
             if name.endswith(".pdf"):
-                reader = PdfReader(file_path_or_buf)
+                if isinstance(file_path_or_buf, str):
+                    with open(file_path_or_buf, "rb") as f:
+                        pdf_bytes = f.read()
+                else:
+                    pdf_bytes = file_path_or_buf.read()
+                reader = PdfReader(io.BytesIO(pdf_bytes))
                 pages = []
-                for p_i, page in enumerate(reader.pages[:300], 1):
+                empty_page_idxs = []
+                for p_i, page in enumerate(reader.pages[:300]):
                     t = (page.extract_text() or "").strip()
-                    if t:
-                        pages.append(f"[Стр. {p_i}] {t}")
+                    if len(t) > 25:
+                        pages.append(f"[Стр. {p_i + 1}] {t}")
+                    else:
+                        empty_page_idxs.append(p_i)
+                if empty_page_idxs:
+                    ocr = cls._get_ocr_engine()
+                    if ocr is not None:
+                        import fitz
+                        pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+                        for p_i in empty_page_idxs[:40]:
+                            pix = pdf_doc[p_i].get_pixmap(dpi=180)
+                            res_ocr, _ = ocr(pix.tobytes("png"))
+                            if res_ocr:
+                                ocr_txt = " ".join(line[1] for line in res_ocr if len(line) > 1)
+                                if ocr_txt.strip():
+                                    pages.append(f"[Стр. {p_i + 1} • СКАН OCR] {ocr_txt.strip()}")
                 return "\n".join(pages)
+            if name.endswith((".jpg", ".jpeg", ".png", ".webp", ".bmp")):
+                ocr = cls._get_ocr_engine()
+                if ocr is not None:
+                    img_input = file_path_or_buf if isinstance(file_path_or_buf, str) else file_path_or_buf.read()
+                    res_ocr, _ = ocr(img_input)
+                    if res_ocr:
+                        return "\n".join(line[1] for line in res_ocr if len(line) > 1)
+                return ""
             if isinstance(file_path_or_buf, str):
                 with open(file_path_or_buf, "rb") as f:
                     raw = f.read()
@@ -607,7 +655,9 @@ class MXMemory:
                 return raw.decode("cp1251", errors="ignore")
         except Exception:
             return ""
+
     def search_files_and_media(self, query: str = "", user_id: str = "default", year: str = "Все", month: str = "Все", day: str = "Все", hour: str = "Все", limit: int = 100) -> List[Dict[str, Any]]:
+
         self._ensure_file_table()
         q_tokens = [w.lower() for w in re.findall(r'[А-ЯЁа-яёA-Za-z0-9]{2,}', query or "")]
         rows = self.conn.execute(
