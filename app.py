@@ -209,7 +209,15 @@ with tab_user:
 
     with col_left:
         st.markdown("**1. Запрос или задача (текстом или голосом)**")
+        role_ui = st.radio(
+            "Ваша роль в договоре:",
+            ["Я Подрядчик / Поставщик", "Я Заказчик / Покупатель"],
+            horizontal=True,
+            key="mx_party_role_ui"
+        )
+        p_role_code = "customer" if "Заказчик" in role_ui else "contractor"
         st.components.v1.html("""
+
         <div style="display:flex; align-items:center; gap:8px; padding-top:2px; padding-bottom:6px; font-family:sans-serif;">
           <button id="mx-mic-btn" type="button" title="Диктовать запрос" style="display:inline-flex; align-items:center; justify-content:center; width:34px; height:32px; background:#FFF; border:1px solid #D97757; border-radius:8px; box-shadow:0 1px 2px rgba(0,0,0,0.06); cursor:pointer;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg></button>
           <span id="mx-mic-stat" style="font-size:12px; color:#5E5D59;"></span>
@@ -249,8 +257,9 @@ with tab_user:
                 if not chk_run["allowed"]:
                     st.error("Бесплатный тестовый лимит (7 проверок) исчерпан. Введите лицензионный ключ MXPRO-... выше или закажите корпоративный контейнер для установки на ваш сервер.")
                     st.stop()
-                res_doc = mem.draft_or_audit_document(full_prompt, user_id=user_id)
+                res_doc = mem.draft_or_audit_document(full_prompt, user_id=user_id, party_role=p_role_code)
                 st.session_state["mx_doc_editor"] = res_doc["text"]
+
 
                 st.session_state["mx_doc_warnings"] = res_doc["warnings"]
                 if res_doc.get("findings"):
@@ -294,7 +303,8 @@ with tab_user:
                 if not rev_txt.strip():
                     st.warning("Загрузите файл контрагента или вставьте текст договора в редактор справа.")
                 else:
-                    findings = mem.audit_sanctions_and_risks(rev_txt, user_id=user_id)
+                    findings = mem.audit_sanctions_and_risks(rev_txt, user_id=user_id, party_role=p_role_code)
+
                     if f_orig:
                         orig_txt = mem.extract_any_text(f_orig, file_name=f_orig.name)
                         diffs = mem.compare_contract_versions(orig_txt, rev_txt)
