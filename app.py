@@ -500,9 +500,13 @@ with tab_pro:
                 mime="application/json",
                 use_container_width=True
             )
-        up_1c = st.file_uploader("Загрузить выгрузку из 1С (.csv):", type=["csv"])
+        up_1c = st.file_uploader("Загрузить выгрузку из 1С (.csv до 15 МБ):", type=["csv"])
         if up_1c and st.button("Импортировать реестр из 1С", type="primary"):
+            if up_1c.size > 15 * 1024 * 1024:
+                st.error("Файл выгрузки 1С превышает лимит 15 МБ.")
+                st.stop()
             imp_n = mem.import_1c_csv(up_1c.read(), user_id=user_id)
+
             st.success(f"Загружено записей из 1С: {imp_n}")
 
     with st.expander("2. Официальная печать протокола для руководства (PDF / Word)", expanded=False):
