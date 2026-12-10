@@ -264,12 +264,10 @@ with tab_user:
                     st.stop()
                 res_doc = mem.draft_or_audit_document(full_prompt, user_id=user_id, party_role=p_role_code)
                 st.session_state["mx_doc_editor"] = res_doc["text"]
-
-
                 st.session_state["mx_doc_warnings"] = res_doc["warnings"]
-                if res_doc.get("findings"):
-                    st.session_state["mx_audit_findings"] = res_doc["findings"]
+                st.session_state["mx_audit_findings"] = res_doc.get("findings", [])
                 st.rerun()
+
         if b_clr.button("Очистить всё и кэш", use_container_width=True):
             st.cache_resource.clear()
             mem.clear_user_data(user_id)
