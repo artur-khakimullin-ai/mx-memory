@@ -332,6 +332,7 @@ with tab_user:
                 st.error("; ".join(v_errs)) if v_errs else st.success("Реквизиты проверены и сохранены!")
     with col_right:
 
+
     with col_right:
         st.markdown("**2. Аналитический отчёт и Протокол разногласий**")
         cur_w = st.session_state.get("mx_doc_warnings", [])
