@@ -591,7 +591,23 @@ class MXMemory:
                 for tbl in doc.tables:
                     for row in tbl.rows:
                         parts.append(" — ".join(c.text.strip() for c in row.cells if c.text.strip()) + ".")
+                for sec in doc.sections:
+                    for hdr_ftr in (sec.header, sec.footer):
+                        hf_t = " ".join(p.text.strip() for p in hdr_ftr.paragraphs if p.text.strip())
+                        if hf_t and "MX-Memory" not in hf_t:
+                            parts.append(f"[КОЛОНТИТУЛ ДОКУМЕНТА]: {hf_t}")
+                if zipfile.is_zipfile(file_path_or_buf):
+                    if hasattr(file_path_or_buf, "seek"):
+                        file_path_or_buf.seek(0)
+                    with zipfile.ZipFile(file_path_or_buf, "r") as zf_meta:
+                        for xml_p, tag_lbl in (("word/comments.xml", "ПРИМЕЧАНИЕ НА ПОЛЯХ"), ("word/footnotes.xml", "СНОСКА")):
+                            if xml_p in zf_meta.namelist():
+                                root_x = ET.fromstring(zf_meta.read(xml_p))
+                                x_txt = " ".join(el.text.strip() for el in root_x.iter() if el.text and el.text.strip())
+                                if len(x_txt) > 3:
+                                    parts.append(f"[{tag_lbl}]: {x_txt}")
                 return "\n".join(parts)
+
             if name.endswith(".xlsx"):
                 wb = openpyxl.load_workbook(file_path_or_buf, data_only=True, read_only=True)
                 lines = []
@@ -746,6 +762,15 @@ class MXMemory:
         ).fetchone()
         keys = ["org_name", "inn", "kpp", "ogrn", "legal_address", "bank_name", "bik", "rs", "ks", "director_fio", "authority_basis"]
         return dict(zip(keys, row)) if row else {k: "" for k in keys}
+
+    def save_playbook(self, user_id: str, max_adv_no_bg: float, min_pay_days: int, max_our_penalty: float):
+        pb = {"max_adv_no_bg": float(max_adv_no_bg), "min_pay_days": int(min_pay_days), "max_our_penalty": float(max_our_penalty)}
+        self.conn.execute("INSERT OR REPLACE INTO normative_cache (cache_key, payload_json, updated_at) VALUES (?, ?, ?)", (f"pb_{user_id}", json.dumps(pb), datetime.now().strftime("%d.%m.%Y %H:%M")))
+        self.conn.commit()
+
+    def get_playbook(self, user_id: str) -> Dict[str, Any]:
+        row = self.conn.execute("SELECT payload_json FROM normative_cache WHERE cache_key=?", (f"pb_{user_id}",)).fetchone()
+        return json.loads(row[0]) if row else {"max_adv_no_bg": 5_000_000.0, "min_pay_days": 15, "max_our_penalty": 0.05}
 
     def sync_rf_norms(self, user_id: str = "default", force: bool = False) -> Dict[str, Any]:
         cbr_daily_url = "https://" + "www.cbr.ru/scripts/XML_daily.asp"
@@ -1252,7 +1277,16 @@ class MXMemory:
         seen_rules = {x["risk"] for x in findings}
         full_low = state["merged_text"].lower()
         contract_price = dept_card["max_price"]
+        pb = self.get_playbook(user_id)
+        if party_role == "customer":
+            pay_d_m = re.search(r'(?:оплата|окончательный\s+расч[её]т|перечисля\w+)[^.;]{0,70}в\s+течение\s+(\d{1,2})\s*(?:\([^)]+\)\s*)?(?:рабоч\w+|календарн\w+)\s+дн', full_low)
+            if pay_d_m and int(pay_d_m.group(1)) < pb["min_pay_days"]:
+                findings.append({"clause": "Корпоративный Плейбук (Отсрочка платежа)", "risk": "ЖЁЛТЫЙ (Плейбук: Слишком короткий срок оплаты)", "quote": pay_d_m.group(0), "reason": f"Срок оплаты ({pay_d_m.group(1)} дн.) меньше корпоративного стандарта компании ({pb['min_pay_days']} дн.).", "fix": f"Установить срок оплаты не менее {pb['min_pay_days']} рабочих дней с даты подписания закрывающих документов."})
+            our_pen_m = re.search(r'(?:заказчик|покупатель|генподрядчик)\s+уплачивает[^.;]{0,80}(\d+(?:[.,]\d+)?)\s*%\s*(?:от\s+[^.;]{0,40})?за\s+каждый\s+день', full_low)
+            if our_pen_m and float(our_pen_m.group(1).replace(",", ".")) > pb["max_our_penalty"]:
+                findings.append({"clause": "Корпоративный Плейбук (Ставка пени)", "risk": "КРАСНЫЙ (Плейбук: Превышена допустимая ставка пени на Заказчика)", "quote": our_pen_m.group(0), "reason": f"Ставка пени {our_pen_m.group(1)}% в день превышает корпоративный лимит Плейбука ({pb['max_our_penalty']}% в день).", "fix": f"Снизить неустойку Заказчика до корпоративного стандарта — не более {pb['max_our_penalty']}% в день."})
         has_doc_sro = bool(re.search(r'(?:сро|накс|ростехнадзор)', full_low))
+
         has_doc_waste = bool(re.search(r'(?<!без\s)(?<!без\sвозврата\s)(?:стружк|отход|норм\w+\s+расход|остатк\w+\s+материал)', full_low))
 
         spec_m = re.search(r'(?:итого\s+по\s+спецификации|всего\s+по\s+спецификации|итого\s+по\s+таблице|всего\s+с\s+ндс)[^0-9]{0,25}(\d[\d\s]{4,18}(?:[.,]\d+)?)', full_low)
@@ -1298,14 +1332,38 @@ class MXMemory:
 
         if len(sup_terms) > 1:
             findings.append({"clause": "Раздел Сроки поставки", "risk": "ЖЁЛТЫЙ (Противоречие сроков при копипасте)", "quote": "; ".join(sorted(sup_terms)), "reason": "В тексте договора указаны разные противоречивые сроки поставки.", "fix": "Унифицировать срок поставки во всех пунктах договора."})
+        clause_map = {}
+        for _, raw_s in state["active_sentences"]:
+            cm = re.match(r'^(\d+\.\d+)\.?\s+(.+)$', raw_s.strip())
+            if cm:
+                clause_map[cm.group(1)] = cm.group(2)[:240]
         for idx, (_, sent) in enumerate(state["active_sentences"], 1):
-            s_low = sent.lower()
+            refs = re.findall(r'(?:п\.|пп\.|пункт\w*)\s*(\d+\.\d+)', sent.lower())
+            extra_ctx = " ".join(f"[Связанный п. {r}: {clause_map[r]}]" for r in dict.fromkeys(refs) if r in clause_map and clause_map[r] not in sent)
+            eff_sent = f"{sent} {extra_ctx}".strip() if extra_ctx else sent
+            s_low = eff_sent.lower()
+
 
 
             for inn_m in re.finditer(r'инн\s*[:№]?\s*(\d{10,12})\b', s_low):
-                inn_errs = self.validate_ru_requisites(inn_m.group(1))
+                inn_code = inn_m.group(1)
+                inn_errs = self.validate_ru_requisites(inn_code)
                 if inn_errs:
-                    findings.append({"clause": f"Предл. {idx}", "risk": "КРАСНЫЙ (Недействительный ИНН)", "quote": sent, "reason": f"ИНН {inn_m.group(1)}: {inn_errs[0]}", "fix": "Проверить и исправить ИНН контрагента по выписке ЕГРЮЛ/ЕГРИП."})
+                    findings.append({"clause": f"Предл. {idx}", "risk": "КРАСНЫЙ (Недействительный ИНН)", "quote": sent, "reason": f"ИНН {inn_code}: {inn_errs[0]}", "fix": "Проверить и исправить ИНН контрагента по выписке ЕГРЮЛ/ЕГРИП."})
+                elif len(inn_code) == 10 and f"ЕГРЮЛ_{inn_code}" not in seen_rules:
+                    seen_rules.add(f"ЕГРЮЛ_{inn_code}")
+                    try:
+                        req_f = urllib.request.Request(f"https://itsoft.ru{inn_code}.json", headers={"User-Agent": "MX-Memory/5.0"})
+                        org_d = json.loads(urllib.request.urlopen(req_f, timeout=1.5).read().decode("utf-8", errors="ignore")).get("СвЮЛ", {})
+                        st_txt = str(org_d.get("СвПрекрЮЛ") or org_d.get("СвСтатус") or "")
+                        if any(w in st_txt.lower() for w in ("ликвидац", "банкрот", "прекращ", "недействующ")):
+                            findings.append({"clause": f"Предл. {idx} • ЕГРЮЛ ФНС", "risk": "КРАСНЫЙ (115-ФЗ / ФНС: Контрагент в стадии ликвидации)", "quote": sent, "reason": f"По данным ЕГРЮЛ организация ИНН {inn_code} находится в процессе ликвидации или банкротства.", "fix": "Заблокировать подписание договора и перечисления до проверки службы безопасности."})
+                        uk_val = float(str((org_d.get("СвУстКап") or {}).get("@attributes", {}).get("СумКап", 0) or 0))
+                        if 0 < uk_val <= 15000 and contract_price >= 50_000_000:
+                            findings.append({"clause": f"Предл. {idx} • Комплаенс СБ", "risk": "ЖЁЛТЫЙ (Риск однодневки: минимальный УК при крупной сделке)", "quote": sent, "reason": f"Уставный капитал контрагента ИНН {inn_code} составляет {uk_val:,.0f} руб. при сумме сделки {contract_price:,.0f} руб.".replace(",", " "), "fix": "Запросить справку об отсутствии задолженности перед ФНС, баланс и подтверждение производственных мощностей."})
+                    except Exception:
+                        pass
+
             for pct_m in re.finditer(r'(\d+(?:[.,]\d+)?)\s*%', s_low):
                 val = float(pct_m.group(1).replace(",", "."))
                 ctx_before = s_low[max(0, pct_m.start() - 35):pct_m.start()]
