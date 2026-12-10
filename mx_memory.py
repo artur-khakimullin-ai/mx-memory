@@ -1319,10 +1319,31 @@ class MXMemory:
 
     @staticmethod
     def compare_contract_versions(orig_text: str, rev_text: str) -> List[Dict[str, str]]:
-
         import difflib
         s_orig, s_rev = _safe_split_sentences(orig_text or ""), _safe_split_sentences(rev_text or "")
         diffs = []
+        # Специальный табличный Diff для смет и спецификаций Excel (.xlsx)
+        xl_orig = {m.group(1): m.group(2) for line in s_orig if (m := re.match(r'^(Лист\s+[^,]+,\s+строка\s+\d+):\s*(.+)$', line))}
+        xl_rev = {m.group(1): m.group(2) for line in s_rev if (m := re.match(r'^(Лист\s+[^,]+,\s+строка\s+\d+):\s*(.+)$', line))}
+        if xl_orig or xl_rev:
+            all_keys = list(dict.fromkeys(list(xl_orig.keys()) + list(xl_rev.keys())))
+            for k in all_keys:
+                v1, v2 = xl_orig.get(k, ""), xl_rev.get(k, "")
+                if v1 != v2:
+                    nums1 = [float(x.replace(" ", "").replace(",", ".")) for x in re.findall(r'\d+(?:[\s\xa0]\d{3})*(?:[.,]\d+)?', v1)]
+                    nums2 = [float(x.replace(" ", "").replace(",", ".")) for x in re.findall(r'\d+(?:[\s\xa0]\d{3})*(?:[.,]\d+)?', v2)]
+                    delta_str = ""
+                    if nums1 and nums2 and nums1[-1] != nums2[-1]:
+                        diff_val = nums2[-1] - nums1[-1]
+                        delta_str = f" [Разница в числах/сумме: {'+' if diff_val > 0 else ''}{diff_val:,.2f}]".replace(",", " ")
+                    diffs.append({
+                        "clause": k,
+                        "risk": ("КРИТИЧЕСКАЯ ПРАВКА ТАБЛИЦЫ" if (not v1 or not v2 or delta_str) else "ИЗМЕНЕНИЕ В ТАБЛИЦЕ") + delta_str,
+                        "old_text": v1 or "[Позиция добавлена контрагентом]",
+                        "new_text": v2 or "[Позиция удалена контрагентом]"
+                    })
+            return diffs
+
         crit_re = r'(?:%|руб|срок|дн|штраф|пен|неустойк|кроме|исключен|включен|подсудн|односторон|гост|ту\b|чту|ex|взрывозащит|сталь|03х|12х|20л|ст\.3|вт6|pn\s*\d+|мпа|ду-|ру-|ресурс|моточас|цикл|наработк|рд|псд|°c)'
         tech_tok = re.compile(r'(?:03Х17Н14М3|12Х18Н10Т|20Л|Ст\.3пс|ВТ6|PN\s*\d+|1Ex\s*[\w\s]+|Ex\s*[\w\s]+|-?\d+\s*°C|\d[\d\s]*\s*(?:моточас\w*|цикл\w*)|включен\w*|исключен\w*|кроме)', re.I)
         for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, s_orig, s_rev).get_opcodes():
