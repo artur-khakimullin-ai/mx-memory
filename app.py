@@ -204,14 +204,15 @@ with tab_user:
 
 
     with col_left:
-        st.markdown("**1. Выберите вашу роль в договоре и задайте задачу**")
+        st.markdown("**1. Сторона договора и сценарий проверки**")
         role_ui = st.radio(
             "Ваша роль в договоре:",
-            ["Я Подрядчик / Поставщик", "Я Заказчик / Покупатель"],
+            ["Подрядчик / Поставщик", "Заказчик / Покупатель"],
             horizontal=True,
             label_visibility="collapsed",
             key="mx_party_role_ui"
         )
+
 
         p_role_code = "customer" if "Заказчик" in role_ui else "contractor"
         ind_ui = st.selectbox(
@@ -256,10 +257,12 @@ with tab_user:
             [
                 "1. Проверить договор / пакет ДС на риски (Аудит)",
                 "2. Сравнить 2 редакции (Word ТЗ или смету Excel .xlsx)",
-                "3. Найти факты / составить проект по задаче"
+                "3. Найти факты / составить проект по задаче",
+                "4. Пакетная проверка 10–50 договоров (Реестр + ZIP протоколов)"
             ],
             key=f"mx_mode_{rst_v}"
         )
+
         is_compare_mode = mode_ui.startswith("2.")
         if is_compare_mode:
             c_f1, c_f2 = st.columns(2)
@@ -291,8 +294,33 @@ with tab_user:
                     rep = [f"СРАВНЕНИЕ РЕДАКЦИЙ И СПЕЦИФИКАЦИЙ ({datetime.now().strftime('%d.%m.%Y %H:%M')})\n"] + [f"• {x['clause']} [{x['risk']}]: {x['quote']}\n  {x['reason']}\n" for x in findings]
                     st.session_state["mx_doc_editor"] = "\n".join(rep) if findings else "Расхождений между двумя редакциями не выявлено."
                     st.rerun()
+            elif mode_ui.startswith("4."):
+                if not f_inline_list:
+                    st.warning("Перетащите в окно выше от 2 до 50 файлов (.docx, .pdf, .xlsx) для пакетной проверки.")
+                else:
+                    import zipfile, io as _io
+                    batch_rows, zip_buf = [], _io.BytesIO()
+                    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                        for f_item in f_inline_list:
+                            txt_b = mem.extract_any_text(f_item, file_name=f_item.name)
+                            if not txt_b.strip():
+                                continue
+                            f_res = mem.audit_sanctions_and_risks(txt_b, user_id=user_id, party_role=p_role_code, industry=ind_code)
+                            r_cnt = sum(1 for x in f_res if "КРАСН" in x["risk"] or "КРИТИЧ" in x["risk"])
+                            y_cnt = sum(1 for x in f_res if "ЖЁЛТ" in x["risk"])
+                            st_icon = f"🔴 КРИТИЧНО ({r_cnt})" if r_cnt else (f"🟡 ВНИМАНИЕ ({y_cnt})" if y_cnt else "🟢 ЧИСТО")
+                            top_risk = f_res[0]["risk"] if f_res else "Нарушений не выявлено"
+                            batch_rows.append({"Файл": f_item.name, "Статус": st_icon, "Красных": r_cnt, "Жёлтых": y_cnt, "Главный риск": top_risk})
+                            if f_res:
+                                p_doc = mem.build_disagreement_protocol_docx(f_res, user_id=user_id)
+                                zf.writestr(f"Protokol_{os.path.splitext(f_item.name)[0]}.docx", p_doc)
+                    st.session_state["mx_batch_rows"] = batch_rows
+                    st.session_state["mx_batch_zip"] = zip_buf.getvalue()
+                    st.session_state["mx_doc_editor"] = "\n".join(f"{r['Статус']} | {r['Файл']} — {r['Главный риск']}" for r in batch_rows)
+                    st.rerun()
             else:
                 files_txt = []
+
                 for f_item in (f_inline_list or []):
                     if f_item.size > 15 * 1024 * 1024:
                         st.error(f"Файл «{f_item.name}» превышает 15 МБ.")
@@ -322,9 +350,12 @@ with tab_user:
             st.session_state["mx_raw_contract"] = ""
             st.session_state["mx_doc_warnings"] = []
             st.session_state["mx_audit_findings"] = []
+            st.session_state["mx_batch_rows"] = []
+            st.session_state["mx_batch_zip"] = b""
             st.session_state["show_share_box"] = False
             st.session_state["mx_reset_ver"] = rst_v + 1
             st.rerun()
+
 
 
 
@@ -368,6 +399,16 @@ with tab_user:
                     use_container_width=True,
                     key="top_proto_dl"
                 )
+        if st.session_state.get("mx_batch_rows"):
+            st.dataframe(st.session_state["mx_batch_rows"], use_container_width=True, hide_index=True)
+            st.download_button(
+                "Скачать ZIP-архив всех Протоколов разногласий (.ZIP)",
+                data=st.session_state.get("mx_batch_zip", b""),
+                file_name=f"Batch_Protokoly_{datetime.now().strftime('%Y%m%d_%H%M')}.zip",
+                mime="application/zip",
+                type="primary",
+                use_container_width=True
+            )
         art_tab1, art_tab2, art_tab3 = st.tabs(["Карточки рисков", "Текст договора (подсветка и правка)", "Сводный отчёт"])
         with art_tab2:
             raw_c = st.session_state.get("mx_raw_contract", "")
