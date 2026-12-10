@@ -476,11 +476,40 @@ with tab_pro:
     arch_cnt = sum(1 for r in hist if r["status"] == "ARCHIVED")
     clean_idx = round((active_cnt / len(hist)) * 100, 1) if hist else 100.0
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Всего норм в базе", len(hist))
-    m2.metric("Действующих", active_cnt)
-    m3.metric("Устаревших / Конфликтов", arch_cnt)
-    m4.metric("Точность и чистота", f"{clean_idx}%")
+    st.markdown(f"""
+    <table class="mx-tbl" style="margin-bottom:12px;">
+      <thead>
+        <tr>
+          <th style="width:26%;">Показатель контура отдела</th>
+          <th style="width:14%; text-align:center;">Значение</th>
+          <th style="width:60%;">Что именно означает эта цифра для аудитора и руководителя</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>Всего норм в базе</b></td>
+          <td style="text-align:center; font-size:15px;"><b>{len(hist)}</b></td>
+          <td>Общее число логических правил, условий (IF) и исключений (UNLESS), извлечённых из документов выбранного отдела.</td>
+        </tr>
+        <tr>
+          <td><b>Действующих</b></td>
+          <td style="text-align:center; font-size:15px; color:#1E7E34;"><b>{active_cnt}</b></td>
+          <td>Актуальные пункты договоров, ТЗ и приказов, имеющие юридическую силу на текущий момент.</td>
+        </tr>
+        <tr>
+          <td><b>Устаревших / Конфликтов</b></td>
+          <td style="text-align:center; font-size:15px; color:#B45309;"><b>{arch_cnt}</b></td>
+          <td>Пункты, автоматически переведённые в статус <b>Архив</b> после загрузки новых допсоглашений или выявления противоречий.</td>
+        </tr>
+        <tr>
+          <td><b>Точность и чистота</b></td>
+          <td style="text-align:center; font-size:15px; color:#D97757;"><b>{clean_idx}%</b></td>
+          <td>Индекс детерминированной согласованности базы (доля непротиворечивых действующих норм с хэшем SHA-256).</td>
+        </tr>
+      </tbody>
+    </table>
+    """, unsafe_allow_html=True)
+
 
     with st.expander("1. Обмен данными с 1С:Бухгалтерией и сметными таблицами", expanded=False):
         b_1c1, b_1c2 = st.columns(2)
