@@ -88,9 +88,11 @@ mem = get_engine()
 if "mx_contour" not in st.session_state:
     st.session_state["mx_contour"] = f"private_{uuid.uuid4().hex[:10]}"
 user_id = st.session_state["mx_contour"]
-if not any("pay-when-paid" in r[0] for r in getattr(mem, "_RISK_MATRIX", [])):
+import inspect
+if "party_role" not in inspect.signature(mem.draft_or_audit_document).parameters:
     st.cache_resource.clear()
     mem = get_engine()
+
 
 
 
