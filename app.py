@@ -271,7 +271,8 @@ with tab_user:
             q_main = ""
             q_body = st.text_area("Или вставьте два текста для сравнения (разделив словом СТАЛО:):", height=100, key=f"q_body_{rst_v}", placeholder="Было: сталь 03Х17Н14М3, PN 160\nСтало: сталь 20Л, PN 16")
         else:
-            f_inline_list = st.file_uploader("Загрузите договор или пакет файлов (Договор + ДС + Спецификация .xlsx):", type=["docx", "pdf", "xlsx", "txt"], accept_multiple_files=True, key=f"f_in_{rst_v}")
+            f_inline_list = st.file_uploader("Загрузите договор, скан или пакет файлов (.docx, .pdf, .xlsx, .jpg, .png):", type=["docx", "pdf", "xlsx", "txt", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"f_in_{rst_v}")
+
             q_main = st.text_input("Уточнение или вопрос (необязательно — можно сразу нажать кнопку ниже):", key=f"q_in_{rst_v}", placeholder="Например: Проверь на риски / Найди все штрафы и сроки...")
             q_body = st.text_area("Или вставьте текст договора / ДС сюда:", height=125, key=f"q_body_{rst_v}", label_visibility="collapsed", placeholder="Вставьте текст договора, цепочку ДС или абзац для мгновенной проверки...")
         b_run, b_clr = st.columns([3, 1])
