@@ -244,29 +244,67 @@ with tab_user:
         </script>
         """, height=44)
         rst_v = st.session_state.get("mx_reset_ver", 0)
-        q_main = st.text_area("1. Введите запрос:", height=105, key=f"q_in_{rst_v}", placeholder="Например: Проверь договор на риски / Сравни две редакции ТЗ / Найди скрытые неустойки...")
-        st.markdown('<div style="border-top:1px dashed #D5D2C8; margin:6px 0 8px 0; text-align:center;"><span style="background:#FAF9F5; padding:0 8px; font-size:11.5px; color:#6E6D68;">Материал для анализа (файл до 15 МБ или текст ниже)</span></div>', unsafe_allow_html=True)
-        f_inline = st.file_uploader("Перетащите файл до 15 МБ (.docx, .pdf, .xlsx, .txt):", type=["docx", "pdf", "xlsx", "txt"], key=f"f_in_{rst_v}", label_visibility="collapsed")
-        q_body = st.text_area("Вставьте текст документа вручную:", height=115, key=f"q_body_{rst_v}", label_visibility="collapsed", placeholder="Или вставьте сюда скопированный текст договора, спецификации ТЗ или абзаца для проверки...")
+        rst_v = st.session_state.get("mx_reset_ver", 0)
+        mode_ui = st.selectbox(
+            "Что нужно сделать (быстрый сценарий):",
+            [
+                "1. Проверить договор / пакет ДС на риски (Аудит)",
+                "2. Сравнить 2 редакции (Word ТЗ или смету Excel .xlsx)",
+                "3. Найти факты / составить проект по задаче"
+            ],
+            key=f"mx_mode_{rst_v}"
+        )
+        is_compare_mode = mode_ui.startswith("2.")
+        if is_compare_mode:
+            c_f1, c_f2 = st.columns(2)
+            f_base_cmp = c_f1.file_uploader("1. Исходный файл (.docx/.xlsx/.pdf):", type=["docx", "xlsx", "pdf", "txt"], key=f"f_cmp1_{rst_v}")
+            f_new_cmp = c_f2.file_uploader("2. Редакция контрагента:", type=["docx", "xlsx", "pdf", "txt"], key=f"f_cmp2_{rst_v}")
+            q_main = ""
+            q_body = st.text_area("Или вставьте два текста для сравнения (разделив словом СТАЛО:):", height=100, key=f"q_body_{rst_v}", placeholder="Было: сталь 03Х17Н14М3, PN 160\nСтало: сталь 20Л, PN 16")
+        else:
+            f_inline_list = st.file_uploader("Загрузите договор или пакет файлов (Договор + ДС + Спецификация .xlsx):", type=["docx", "pdf", "xlsx", "txt"], accept_multiple_files=True, key=f"f_in_{rst_v}")
+            q_main = st.text_input("Уточнение или вопрос (необязательно — можно сразу нажать кнопку ниже):", key=f"q_in_{rst_v}", placeholder="Например: Проверь на риски / Найди все штрафы и сроки...")
+            q_body = st.text_area("Или вставьте текст договора / ДС сюда:", height=125, key=f"q_body_{rst_v}", label_visibility="collapsed", placeholder="Вставьте текст договора, цепочку ДС или абзац для мгновенной проверки...")
         b_run, b_clr = st.columns([3, 1])
-        if b_run.button("Сформировать / Найти", type="primary", use_container_width=True):
-            if f_inline and f_inline.size > 15 * 1024 * 1024:
-                st.error(f"Файл «{f_inline.name}» весит {round(f_inline.size / 1048576, 1)} МБ (лимит — до 15 МБ). Удалите лишние сканы/картинки или разделите документ.")
+        if b_run.button("Запустить проверку", type="primary", use_container_width=True):
+            chk_run = mem.check_trial_and_license(user_id, consume=True)
+            if not chk_run["allowed"]:
+                st.error("Бесплатный тестовый лимит (7 проверок) исчерпан. Введите лицензионный ключ MXPRO-... выше.")
                 st.stop()
-            file_txt = mem.extract_any_text(f_inline, file_name=f_inline.name) if f_inline else ""
+            if is_compare_mode:
+                t1 = mem.extract_any_text(f_base_cmp, file_name=f_base_cmp.name) if f_base_cmp else ""
+                t2 = mem.extract_any_text(f_new_cmp, file_name=f_new_cmp.name) if f_new_cmp else ""
+                if not t1 and not t2 and "стало" in q_body.lower():
+                    parts_c = re.split(r'стало[:\s]*', q_body, maxsplit=1, flags=re.I)
+                    t1, t2 = re.sub(r'^было[:\s]*', '', parts_c[0], flags=re.I), parts_c[1]
+                if t1.strip() or t2.strip():
+                    diffs = mem.compare_contract_versions(t1, t2)
+                    findings = [{"clause": d["clause"], "risk": d["risk"], "quote": d["new_text"], "reason": f"Было: {d['old_text']}", "fix": "Вернуть исходную редакцию."} for d in diffs]
+                    st.session_state["mx_audit_findings"] = findings
+                    st.session_state["mx_doc_warnings"] = [{"level": "red" if "КРИТИЧ" in x["risk"] else "amber", "title": f"{x['clause']} • {x['risk']}", "detail": x["reason"]} for x in findings]
+                    rep = [f"СРАВНЕНИЕ РЕДАКЦИЙ И СПЕЦИФИКАЦИЙ ({datetime.now().strftime('%d.%m.%Y %H:%M')})\n"] + [f"• {x['clause']} [{x['risk']}]: {x['quote']}\n  {x['reason']}\n" for x in findings]
+                    st.session_state["mx_doc_editor"] = "\n".join(rep) if findings else "Расхождений между двумя редакциями не выявлено."
+                    st.rerun()
+            else:
+                files_txt = []
+                for f_item in (f_inline_list or []):
+                    if f_item.size > 15 * 1024 * 1024:
+                        st.error(f"Файл «{f_item.name}» превышает 15 МБ.")
+                        st.stop()
+                    ext_t = mem.extract_any_text(f_item, file_name=f_item.name)
+                    if ext_t.strip():
+                        files_txt.append(f"\n--- ДОКУМЕНТ: {f_item.name} ---\n{ext_t}")
+                attached_material = "\n".join(x for x in ("\n".join(files_txt).strip(), q_body.strip()) if x)
+                prefix = "Проверь документ на риски" if mode_ui.startswith("1.") else (q_main.strip() or "Проверь документ")
+                full_prompt = f"{prefix} ({q_main.strip()}):\n{attached_material}" if (q_main.strip() and attached_material and mode_ui.startswith("1.")) else (f"{prefix}:\n{attached_material}" if attached_material else q_main.strip())
+                if full_prompt.strip():
+                    res_doc = mem.draft_or_audit_document(full_prompt, user_id=user_id, party_role=p_role_code)
+                    st.session_state["mx_doc_editor"] = res_doc["text"]
+                    st.session_state["mx_doc_warnings"] = res_doc["warnings"]
+                    st.session_state["mx_audit_findings"] = res_doc.get("findings", [])
+                    st.rerun()
 
-            attached_material = "\n".join(x for x in (file_txt.strip(), q_body.strip()) if x)
-            full_prompt = f"{q_main.strip()}:\n{attached_material}" if (q_main.strip() and attached_material) else (q_main.strip() or f"Проверь документ на риски:\n{attached_material}")
-            if full_prompt.strip() and attached_material or q_main.strip():
-                chk_run = mem.check_trial_and_license(user_id, consume=True)
-                if not chk_run["allowed"]:
-                    st.error("Бесплатный тестовый лимит (7 проверок) исчерпан. Введите лицензионный ключ MXPRO-... выше или закажите корпоративный контейнер для установки на ваш сервер.")
-                    st.stop()
-                res_doc = mem.draft_or_audit_document(full_prompt, user_id=user_id, party_role=p_role_code)
-                st.session_state["mx_doc_editor"] = res_doc["text"]
-                st.session_state["mx_doc_warnings"] = res_doc["warnings"]
-                st.session_state["mx_audit_findings"] = res_doc.get("findings", [])
-                st.rerun()
+
 
         if b_clr.button("Очистить всё и кэш", use_container_width=True):
             st.cache_resource.clear()
@@ -297,45 +335,8 @@ with tab_user:
             if st.button("Сохранить реквизиты", type="primary", use_container_width=True):
                 v_errs = mem.save_company_profile(user_id, {"org_name": p_org, "inn": p_inn, "kpp": p_kpp, "ogrn": p_ogrn, "legal_address": p_addr, "bank_name": p_bank, "bik": p_bik, "rs": p_rs, "ks": p_ks, "director_fio": p_dir, "authority_basis": p_bas})
                 st.error("; ".join(v_errs)) if v_errs else st.success("Реквизиты проверены и сохранены!")
-        with st.expander("Аудит пеней, рисков и сравнение 2 редакций (Протокол разногласий)", expanded=False):
-            f_rev = st.file_uploader("Загрузите договор контрагента (.docx / .pdf / .txt):", type=["docx", "pdf", "txt"], key="f_aud_rev")
-            f_orig = st.file_uploader("Исходный договор (необязательно — для сравнения 2 редакций):", type=["docx", "pdf", "txt"], key="f_aud_orig")
-            if st.button("Проверить риски / Сравнить редакции", use_container_width=True):
-                if (f_rev and f_rev.size > 15 * 1024 * 1024) or (f_orig and f_orig.size > 15 * 1024 * 1024):
-                    st.error("Размер каждого загружаемого файла не должен превышать 15 МБ.")
-                    st.stop()
-                rev_txt = mem.extract_any_text(f_rev, file_name=f_rev.name) if f_rev else st.session_state.get("mx_doc_editor", "")
-
-                if not rev_txt.strip():
-                    st.warning("Загрузите файл контрагента или вставьте текст договора в редактор справа.")
-                else:
-                    findings = mem.audit_sanctions_and_risks(rev_txt, user_id=user_id, party_role=p_role_code)
-
-                    if f_orig:
-                        orig_txt = mem.extract_any_text(f_orig, file_name=f_orig.name)
-                        diffs = mem.compare_contract_versions(orig_txt, rev_txt)
-                        for d in diffs:
-                            findings.append({"clause": d["clause"], "risk": d["risk"], "quote": d["new_text"], "reason": f"Было: {d['old_text']}", "fix": "Вернуть исходную редакцию."})
-                    st.session_state["mx_audit_findings"] = findings
-                    rep_lines = [f"ОТЧЁТ АУДИТА И СРАВНЕНИЯ РЕДАКЦИЙ ({datetime.now().strftime('%d.%m.%Y %H:%M')})\n"]
-                    for it in findings:
-                        rep_lines.append(f"• {it['clause']} [{it['risk']}]: {it['quote']}\n  Вывод: {it['reason']}\n  Рекомендация: {it['fix']}\n")
-                    if not findings:
-                        rep_lines.append("Завышенных пеней, односторонних отказов и скрытых правок не выявлено.")
-                    st.session_state["mx_doc_editor"] = "\n".join(rep_lines)
-                    st.session_state["mx_doc_warnings"] = [{"level": "red" if "КРАСН" in x["risk"] or "КРИТИЧ" in x["risk"] else "amber", "title": f"{x['clause']} • {x['risk']}", "detail": x["reason"]} for x in findings]
-                    st.rerun()
-            if st.session_state.get("mx_audit_findings"):
-                prot_bytes = mem.build_disagreement_protocol_docx(st.session_state["mx_audit_findings"], user_id=user_id)
-                st.download_button(
-                    "Скачать Протокол разногласий (.DOCX)",
-                    data=prot_bytes,
-                    file_name=f"Protokol_Raznoglasiy_{datetime.now().strftime('%Y%m%d_%H%M')}.docx",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    type="primary",
-                    use_container_width=True
-                )
     with col_right:
+
         st.markdown("**2. Результат и редактор документа (с подсветкой рисков)**")
         cur_w = st.session_state.get("mx_doc_warnings", [])
         if cur_w:
