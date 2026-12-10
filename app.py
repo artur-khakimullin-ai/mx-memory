@@ -330,7 +330,7 @@ with tab_user:
             if st.button("Сохранить реквизиты", type="primary", use_container_width=True):
                 v_errs = mem.save_company_profile(user_id, {"org_name": p_org, "inn": p_inn, "kpp": p_kpp, "ogrn": p_ogrn, "legal_address": p_addr, "bank_name": p_bank, "bik": p_bik, "rs": p_rs, "ks": p_ks, "director_fio": p_dir, "authority_basis": p_bas})
                 st.error("; ".join(v_errs)) if v_errs else st.success("Реквизиты проверены и сохранены!")
-    with col_right:
+  
 
 
     with col_right:
