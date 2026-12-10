@@ -284,7 +284,11 @@ with tab_user:
             f_rev = st.file_uploader("Загрузите договор контрагента (.docx / .pdf / .txt):", type=["docx", "pdf", "txt"], key="f_aud_rev")
             f_orig = st.file_uploader("Исходный договор (необязательно — для сравнения 2 редакций):", type=["docx", "pdf", "txt"], key="f_aud_orig")
             if st.button("Проверить риски / Сравнить редакции", use_container_width=True):
+                if (f_rev and f_rev.size > 15 * 1024 * 1024) or (f_orig and f_orig.size > 15 * 1024 * 1024):
+                    st.error("Размер каждого загружаемого файла не должен превышать 15 МБ.")
+                    st.stop()
                 rev_txt = mem.extract_any_text(f_rev, file_name=f_rev.name) if f_rev else st.session_state.get("mx_doc_editor", "")
+
                 if not rev_txt.strip():
                     st.warning("Загрузите файл контрагента или вставьте текст договора в редактор справа.")
                 else:
