@@ -1,4 +1,5 @@
 import os
+import html
 import uuid 
 import json 
 import hashlib
@@ -318,7 +319,9 @@ with tab_user:
         for w_item in st.session_state.get("mx_doc_warnings", []):
             bg_c = "#FEE2E2" if w_item.get("level") == "red" else "#FEF3C7"
             bd_c = "#C62828" if w_item.get("level") == "red" else "#D97706"
-            st.markdown(f"<div style='background:{bg_c}; border-left:4px solid {bd_c}; border-radius:8px; padding:7px 11px; margin-bottom:6px; font-size:12.5px;'><b>{w_item.get('title','')}:</b> {w_item.get('detail','')}</div>", unsafe_allow_html=True)
+            w_t, w_d = html.escape(str(w_item.get("title", ""))), html.escape(str(w_item.get("detail", "")))
+            st.markdown(f"<div style='background:{bg_c}; border-left:4px solid {bd_c}; border-radius:8px; padding:7px 11px; margin-bottom:6px; font-size:12.5px;'><b>{w_t}:</b> {w_d}</div>", unsafe_allow_html=True)
+
 
         edited_doc = st.text_area("Редактор документа:", value=st.session_state.get("mx_doc_editor", ""), height=320, key=f"ed_out_{rst_v}", label_visibility="collapsed", placeholder="Здесь появится готовый документ или отчёт. Вы можете свободно редактировать любой абзац...")
         st.session_state["mx_doc_editor"] = edited_doc
@@ -335,7 +338,7 @@ with tab_user:
                 st.success(f"Сохранено: {out_p}")
             if b3.button("Поделиться", use_container_width=True):
                 st.session_state["show_share_box"] = not st.session_state.get("show_share_box", False)
-            print_html = f"<!DOCTYPE html><html lang='ru'><head><meta charset='UTF-8'><style>body{{font-family:Arial;padding:24px;}}.hdr{{text-align:right;font-size:10px;color:#5E5D59;border-bottom:1px solid #DDD;margin-bottom:14px;}}pre{{white-space:pre-wrap;font-family:Arial;font-size:13px;}}</style></head><body onload='window.print()'><div class='hdr'>MX-Memory • Детерминированный аудит РФ (ФИПС № 2026600164)</div><pre>{edited_doc}</pre></body></html>"
+            print_html = f"<!DOCTYPE html><html lang='ru'><head><meta charset='UTF-8'><style>body{{font-family:Arial;padding:24px;}}.hdr{{text-align:right;font-size:10px;color:#5E5D59;border-bottom:1px solid #DDD;margin-bottom:14px;}}pre{{white-space:pre-wrap;font-family:Arial;font-size:13px;}}</style></head><body onload='window.print()'><div class='hdr'>MX-Memory • Детерминированный аудит РФ (ФИПС № 2026600164)</div><pre>{html.escape(edited_doc)}</pre></body></html>"
             b4.download_button("Печать / PDF", data=print_html.encode("utf-8"), file_name="MX_Memory_Print.html", mime="text/html", use_container_width=True)
             if st.session_state.get("show_share_box"):
                 st.code(edited_doc, language=None)
@@ -431,7 +434,8 @@ with tab_chrono:
             if matched_docs:
                 st.markdown("**Дополнительные смысловые совпадения внутри текстов документов:**")
                 for d in matched_docs:
-                    st.markdown(f"<div class='mx-card'><b>{d['doc_name']}</b>: {d['subject']} — {d['predicate']} — {d['object']}<br><span style='font-size:12.5px; color:#5E5D59;'>«{d['source']}»</span></div>", unsafe_allow_html=True)
+                    st.markdown(f"<div class='mx-card'><b>{html.escape(str(d['doc_name']))}</b>: {html.escape(str(d['subject']))} — {html.escape(str(d['predicate']))} — {html.escape(str(d['object']))}<br><span style='font-size:12.5px; color:#5E5D59;'>«{html.escape(str(d['source']))}»</span></div>", unsafe_allow_html=True)
+
 
     st.divider()
     st.markdown("**Безопасная раскладка архива на диске по папкам (Год / Месяц / День / Час) без удаления оригиналов**")
@@ -534,7 +538,8 @@ with tab_pro:
             st.warning("Для активации прав руководителя укажите верный код уполномоченного лица в блоке № 2 выше.")
 
         for m in mem.get_chat_msgs(branch=user_id, is_admin=is_adm)[-8:]:
-            st.markdown(f"<div style='background:#FFF; border:1px solid #E5E2D9; border-left:3px solid #D97757; border-radius:8px; padding:8px 12px; margin-bottom:6px; font-size:13px;'><b>{m['author']}</b> ({m['branch']} • {m['created_at']}): {m['message']}</div>", unsafe_allow_html=True)
+            st.markdown(f"<div style='background:#FFF; border:1px solid #E5E2D9; border-left:3px solid #D97757; border-radius:8px; padding:8px 12px; margin-bottom:6px; font-size:13px;'><b>{html.escape(str(m['author']))}</b> ({html.escape(str(m['branch']))} • {html.escape(str(m['created_at']))}): {html.escape(str(m['message']))}</div>", unsafe_allow_html=True)
+
         ch_in1, ch_in2 = st.columns([4, 1])
         with ch_in1:
             c_msg = st.text_input("Сообщение коллегам:", key="sp_chat_in")
