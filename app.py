@@ -106,9 +106,10 @@ if "mx_contour" not in st.session_state:
     st.session_state["mx_contour"] = f"private_{uuid.uuid4().hex[:10]}"
 user_id = st.session_state["mx_contour"]
 import inspect
-if "party_role" not in inspect.signature(mem.draft_or_audit_document).parameters:
+if "industry" not in inspect.signature(mem.draft_or_audit_document).parameters:
     st.cache_resource.clear()
     mem = get_engine()
+
 
 
 
@@ -212,6 +213,19 @@ with tab_user:
         )
 
         p_role_code = "customer" if "Заказчик" in role_ui else "contractor"
+        ind_ui = st.selectbox(
+            "Отраслевой контур проверки:",
+            [
+                "Автоопределение (Универсальный контур)",
+                "Поставка МТР и оборудования (Инкотермс / ТР ТС)",
+                "Строительство, СМР, ШМР и ПНР (ОПО / СРО / НАКС)",
+                "Проектирование, ПИР и 3D-моделирование (ГГЭ / 1296 ГК)",
+                "ИТ, разработка ПО и лицензии (Python / Git / 152-ФЗ)"
+            ],
+            key="mx_industry_ui"
+        )
+        ind_map = {"Авто": "auto", "Поставка": "supply", "Строительство": "epc", "Проектирование": "pir", "ИТ": "it"}
+        ind_code = next((v for k, v in ind_map.items() if ind_ui.startswith(k)), "auto")
         st.components.v1.html("""
 
         <div style="display:flex; align-items:center; gap:8px; padding-top:2px; padding-bottom:6px; font-family:sans-serif;">
@@ -290,7 +304,7 @@ with tab_user:
                 full_prompt = f"{prefix} ({q_main.strip()}):\n{attached_material}" if (q_main.strip() and attached_material and mode_ui.startswith("1.")) else (f"{prefix}:\n{attached_material}" if attached_material else q_main.strip())
                 if full_prompt.strip():
                     st.session_state["mx_raw_contract"] = attached_material or q_main.strip()
-                    res_doc = mem.draft_or_audit_document(full_prompt, user_id=user_id, party_role=p_role_code)
+                    res_doc = mem.draft_or_audit_document(full_prompt, user_id=user_id, party_role=p_role_code, industry=ind_code)
                     st.session_state["mx_doc_editor"] = res_doc["text"]
 
                     st.session_state["mx_doc_warnings"] = res_doc["warnings"]
