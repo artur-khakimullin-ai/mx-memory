@@ -134,24 +134,27 @@ if "mx_diag_acc" not in st.session_state:
 rf_cur = st.session_state["rf_state"]
 with st.container(border=True):
     st.markdown(f"""
-    <div style="border-left:4px solid #D97757; padding-left:14px;">
+    <div style="border-left:4px solid #D97757; padding-left:14px; margin-bottom:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <h1 class="mx-title"><span class="mx-brand">MX-Memory</span> — Помощник для быстрой проверки документов (договоры, контракты, сметы)</h1>
-        <span class="mx-tag">ФИПС № 2026600164 • CPU-ONLY • Самодиагностика: {st.session_state['mx_diag_acc']}%</span>
+        <span class="mx-tag">ФИПС № 2026600164 • CPU-ONLY • Точность ядра: {st.session_state['mx_diag_acc']}%</span>
       </div>
-      <div class="mx-sub" style="margin-bottom:10px;">Актуальная база РФ ({rf_cur.get('date', '')}): Ставка ЦБ РФ — <b>{rf_cur.get('key_rate', 16.0)}%</b> • CNY — <b>{rf_cur.get('CNY', 12.75)} ₽</b> • USD — <b>{rf_cur.get('USD', 92.5)} ₽</b> • Кодексы (ГК, ГПК, АПК, ЖК РФ) и позиции ВС / КС РФ</div>
+    </div>
+    <div style="background:#FAF9F5; border:1px solid #E5E2D9; border-radius:8px; padding:6px 12px; font-size:12.5px; color:#5E5D59; margin-bottom:8px;">
+      <b>Актуальная база РФ ({rf_cur.get('date', '')}):</b> Ставка ЦБ — <b>{rf_cur.get('key_rate', 16.0)}%</b> • CNY — <b>{rf_cur.get('CNY', 12.75)} ₽</b> • USD — <b>{rf_cur.get('USD', 92.5)} ₽</b> • Кодексы РФ (ГК, ГПК, АПК, ЖК) и позиции ВС / КС РФ
     </div>
     """, unsafe_allow_html=True)
-    h_b1, h_b2, _ = st.columns([1.2, 1.2, 1.8])
-    if h_b1.button("Паспорт ИБ и методика ПСИ", use_container_width=True):
+    _, h_b1, h_b2 = st.columns([2.4, 0.9, 0.9])
+    if h_b1.button("Паспорт ИБ и ПСИ", use_container_width=True):
         st.session_state["mx_show_psi"] = not st.session_state.get("mx_show_psi", False)
         st.session_state["mx_show_about"] = False
-    if h_b2.button("Обновить нормы и ставки РФ", use_container_width=True):
+    if h_b2.button("Обновить нормы РФ", use_container_width=True):
         st.cache_resource.clear()
         mem = get_engine()
         st.session_state["rf_state"] = mem.sync_rf_norms(user_id=user_id, force=True)
         st.toast("База кодексов РФ, ключевая ставка и курсы ЦБ обновлены.")
         st.rerun()
+
 
 if st.button("MX-Memory — применение и архитектура", use_container_width=True):
     st.session_state["mx_show_about"] = not st.session_state.get("mx_show_about", False)
