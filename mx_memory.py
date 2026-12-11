@@ -126,7 +126,20 @@ class MXMemory:
                 updated_at TEXT
             )
         """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS clause_edges (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                src_node TEXT NOT NULL,
+                dst_node TEXT NOT NULL,
+                relation_type TEXT NOT NULL,
+                snippet TEXT DEFAULT '',
+                created_at TEXT
+            )
+        """)
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_edges_user ON clause_edges (user_id, src_node)")
         self._vec_cache = {}
+
         self.conn.commit()
 
 
@@ -1344,12 +1357,48 @@ class MXMemory:
         for _, raw_s in state["active_sentences"]:
             cm = re.match(r'^(\d+\.\d+)\.?\s+(.+)$', raw_s.strip())
             if cm:
+        clause_map, app_map = {}, {}
+        for l_type, raw_s in state["active_sentences"]:
+            cm = re.match(r'^(\d+\.\d+)\.?\s+(.+)$', raw_s.strip())
+            if cm:
+                clause_map[f"{l_type}:{cm.group(1)}"] = cm.group(2)[:600]
                 clause_map[cm.group(1)] = cm.group(2)[:600]
+            am = re.search(r'(?:приложени\w+|спецификаци\w+)\s*№?\s*(\d+)', raw_s.lower())
+            if am and l_type == "SPEC":
+                app_map[am.group(1)] = (app_map.get(am.group(1), "") + " " + raw_s[:200]).strip()[:600]
 
-        for idx, (_, sent) in enumerate(state["active_sentences"], 1):
-            refs = re.findall(r'(?:п\.|пп\.|пункт\w*)\s*(\d+\.\d+)', sent.lower())
-            extra_ctx = " ".join(f"[Связанный п. {r}: {clause_map[r]}]" for r in dict.fromkeys(refs) if r in clause_map and clause_map[r] not in sent)
-            eff_sent = f"{sent} {extra_ctx}".strip() if extra_ctx else sent
+        def _expand_branch(text_node: str, visited: set, depth: int = 0) -> List[str]:
+            if depth >= 3:
+                return []
+            found_ctx = []
+            for r in dict.fromkeys(re.findall(r'(?:п\.|пп\.|пункт\w*)\s*(\d+\.\d+)', text_node.lower())):
+                if r in clause_map and r not in visited:
+                    visited.add(r)
+                    target_txt = clause_map[r]
+                    found_ctx.append(f"[Ветвь п. {r}: {target_txt}]")
+                    found_ctx.extend(_expand_branch(target_txt, visited, depth + 1))
+            for ap in dict.fromkeys(re.findall(r'(?:приложени\w+|спецификаци\w+)\s*№?\s*(\d+)', text_node.lower())):
+                ap_key = f"APP_{ap}"
+                if ap in app_map and ap_key not in visited:
+                    visited.add(ap_key)
+                    found_ctx.append(f"[Ветвь Прил. № {ap}: {app_map[ap]}]")
+            return found_ctx
+
+        self.conn.execute("DELETE FROM clause_edges WHERE user_id=?", (user_id,))
+        now_edge = datetime.now().strftime("%d.%m.%Y %H:%M")
+        for idx, (l_type, sent) in enumerate(state["active_sentences"], 1):
+            cur_cl_m = re.match(r'^(\d+\.\d+)\.?\s+', sent.strip())
+            src_lbl = f"{l_type}_п.{cur_cl_m.group(1)}" if cur_cl_m else f"{l_type}_Предл.{idx}"
+            visited_nodes = {cur_cl_m.group(1)} if cur_cl_m else set()
+            branch_notes = _expand_branch(sent, visited_nodes, depth=0)
+            for bn in branch_notes:
+                dst_lbl = bn.split(":", 1)[0].strip("[] ")
+                self.conn.execute(
+                    "INSERT INTO clause_edges (user_id, src_node, dst_node, relation_type, snippet, created_at) VALUES (?, ?, ?, 'REFERS_TO', ?, ?)",
+                    (user_id, src_lbl, dst_lbl, bn[:250], now_edge)
+                )
+            eff_sent = f"{sent} {' '.join(branch_notes)}".strip() if branch_notes else sent
+
             s_low = eff_sent.lower()
 
 
