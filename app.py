@@ -243,30 +243,8 @@ with tab_user:
         )
         ind_map = {"Авто": "auto", "Поставка": "supply", "Строительство": "epc", "Проектирование": "pir", "ИТ": "it"}
         ind_code = next((v for k, v in ind_map.items() if ind_ui.startswith(k)), "auto")
-        st.components.v1.html("""
-
-        <div style="display:flex; align-items:center; gap:8px; padding-top:2px; padding-bottom:6px; font-family:sans-serif;">
-          <button id="mx-mic-btn" type="button" title="Диктовать запрос" style="display:inline-flex; align-items:center; justify-content:center; width:34px; height:32px; background:#FFF; border:1px solid #D97757; border-radius:8px; box-shadow:0 1px 2px rgba(0,0,0,0.06); cursor:pointer;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg></button>
-          <span id="mx-mic-stat" style="font-size:12px; color:#5E5D59;"></span>
-        </div>
-
-        <script>
-          const btn = document.getElementById('mx-mic-btn'), stat = document.getElementById('mx-mic-stat');
-          const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-          if (!SR) { btn.disabled = true; btn.style.opacity = '0.45'; }
-          else {
-            const rec = new SR(); rec.lang = 'ru-RU';
-            btn.onclick = () => { rec.start(); stat.textContent = 'Слушаю...'; };
-            rec.onresult = (e) => {
-              const ta = window.parent.document.querySelectorAll('textarea')[0];
-              if (ta) { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(ta, (ta.value ? ta.value + ' ' : '') + e.results[0][0].transcript); ta.dispatchEvent(new Event('input', { bubbles: true })); }
-              stat.textContent = '';
-            };
-          }
-        </script>
-        """, height=44)
-       
         rst_v = st.session_state.get("mx_reset_ver", 0)
+
         mode_ui = st.selectbox(
             "Что нужно сделать (быстрый сценарий):",
             [
@@ -406,8 +384,29 @@ with tab_user:
             if st.button("Сохранить стандарты Плейбука", use_container_width=True):
                 mem.save_playbook(user_id, pb_adv, pb_days, pb_pen)
                 st.success("Корпоративный Плейбук сохранён!")
+        st.components.v1.html("""
+        <div style="display:flex; align-items:center; gap:6px; background:#FAF9F5; padding:0; font-family:-apple-system,sans-serif;">
+          <button id="mx-mic-btn" type="button" title="Голосовой ввод текста" style="display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; background:transparent; border:none; border-radius:6px; cursor:pointer; padding:0;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9C6B58" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg></button>
+          <span id="mx-mic-stat" style="font-size:11.5px; color:#8A8882;">Голосовой ввод</span>
+        </div>
+        <script>
+          const btn = document.getElementById('mx-mic-btn'), stat = document.getElementById('mx-mic-stat');
+          const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+          if (!SR) { btn.disabled = true; btn.style.opacity = '0.4'; }
+          else {
+            const rec = new SR(); rec.lang = 'ru-RU';
+            btn.onclick = () => { rec.start(); stat.textContent = 'Слушаю...'; stat.style.color = '#D97757'; };
+            rec.onresult = (e) => {
+              const ta = window.parent.document.querySelectorAll('textarea')[0];
+              if (ta) { Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(ta, (ta.value ? ta.value + ' ' : '') + e.results[0][0].transcript); ta.dispatchEvent(new Event('input', { bubbles: true })); }
+              stat.textContent = 'Голосовой ввод'; stat.style.color = '#8A8882';
+            };
+          }
+        </script>
+        """, height=28)
   
     with col_right:
+
 
         st.markdown("**2. Аналитический отчёт и Протокол разногласий**")
         cur_w = st.session_state.get("mx_doc_warnings", [])
