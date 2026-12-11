@@ -1353,11 +1353,8 @@ class MXMemory:
 
         if len(sup_terms) > 1:
             findings.append({"clause": "Раздел Сроки поставки", "risk": "ЖЁЛТЫЙ (Противоречие сроков при копипасте)", "quote": "; ".join(sorted(sup_terms)), "reason": "В тексте договора указаны разные противоречивые сроки поставки.", "fix": "Унифицировать срок поставки во всех пунктах договора."})
-        clause_map = {}
-        for _, raw_s in state["active_sentences"]:
-            cm = re.match(r'^(\d+\.\d+)\.?\s+(.+)$', raw_s.strip())
-            if cm:
         clause_map, app_map = {}, {}
+
         for l_type, raw_s in state["active_sentences"]:
             cm = re.match(r'^(\d+\.\d+)\.?\s+(.+)$', raw_s.strip())
             if cm:
