@@ -92,10 +92,12 @@ st.markdown("""
   .mx-pill { background: #FFFFFF; border: 1px solid #E5E2D9; border-radius: 8px; padding: 5px 12px; font-size: 12.5px; font-weight: 600; }
   .mx-pill-red { border-left: 3px solid #C62828; color: #991B1B !important; background: #FEF2F2; }
   .mx-pill-amber { border-left: 3px solid #D97706; color: #92400E !important; background: #FFFBEB; }
-  div[data-baseweb="tab-list"] { background: #F2F0E9 !important; padding: 4px !important; border-radius: 12px !important; border: 1px solid #E5E2D9 !important; gap: 4px !important; margin-bottom: 12px !important; }
-  button[data-baseweb="tab"] { background: transparent !important; border-radius: 9px !important; padding: 6px 14px !important; border: none !important; transition: all 0.15s ease !important; }
-  button[data-baseweb="tab"][aria-selected="true"] { background: #FFFFFF !important; box-shadow: 0 1px 3px rgba(20,20,19,0.08) !important; }
-  button[data-baseweb="tab"][aria-selected="true"] p { color: #D97757 !important; }
+  div[data-baseweb="tab-list"] { background: #F2F0E9 !important; padding: 6px !important; border-radius: 14px !important; border: 1px solid #E5E2D9 !important; gap: 8px !important; margin-bottom: 14px !important; flex-wrap: wrap !important; }
+  button[data-baseweb="tab"] { background: rgba(255,255,255,0.55) !important; border-radius: 10px !important; padding: 8px 16px !important; border: 1px solid #E5E2D9 !important; transition: all 0.18s ease !important; }
+  button[data-baseweb="tab"]:hover { background: #FFFFFF !important; border-color: #D5D2C8 !important; }
+  button[data-baseweb="tab"][aria-selected="true"] { background: #FFFFFF !important; border: 1px solid #D97757 !important; box-shadow: 0 4px 12px rgba(217,119,87,0.16), 0 1px 3px rgba(20,20,19,0.06) !important; transform: translateY(-1px); }
+  button[data-baseweb="tab"][aria-selected="true"] p { color: #D97757 !important; font-weight: 700 !important; }
+
   div[data-baseweb="tab-highlight"], div[data-baseweb="tab-border"] { display: none !important; }
   div[data-testid="stVerticalBlockBorderWrapper"] { background: #FFFFFF !important; border: 1px solid #E5E2D9 !important; border-radius: 16px !important; padding: 18px !important; box-shadow: 0 2px 8px rgba(20,20,19,0.03) !important; }
 </style>
