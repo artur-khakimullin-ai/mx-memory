@@ -286,10 +286,12 @@ with tab_user:
             q_main = ""
             q_body = st.text_area("Или вставьте два текста для сравнения (разделив словом СТАЛО:):", height=100, key=f"q_body_{rst_v}", placeholder="Было: сталь 03Х17Н14М3, PN 160\nСтало: сталь 20Л, PN 16")
         else:
-            f_inline_list = st.file_uploader("Загрузите договор, скан или пакет файлов (.docx, .pdf, .xlsx, .jpg, .png):", type=["docx", "pdf", "xlsx", "txt", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"f_in_{rst_v}")
-
+            with st.container(border=True):
+                st.markdown('<div style="font-size:13.5px; font-weight:700; margin-bottom:6px; text-align:left;">Загрузите или перетащите сюда файлы, или вставьте текст договора / контракта / ДС / сметы:</div>', unsafe_allow_html=True)
+                f_inline_list = st.file_uploader("Загрузить файлы", type=["docx", "pdf", "xlsx", "txt", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"f_in_{rst_v}", label_visibility="collapsed")
+                q_body = st.text_area("Текст документа:", height=120, key=f"q_body_{rst_v}", label_visibility="collapsed", placeholder="Вставьте текст договора, контракта, ДС или сметы сюда (если не загружаете файлом)...")
             q_main = st.text_input("Уточнение или вопрос (необязательно — можно сразу нажать кнопку ниже):", key=f"q_in_{rst_v}", placeholder="Например: Проверь на риски / Найди все штрафы и сроки...")
-            q_body = st.text_area("Или вставьте текст договора / ДС сюда:", height=125, key=f"q_body_{rst_v}", label_visibility="collapsed", placeholder="Вставьте текст договора, цепочку ДС или абзац для мгновенной проверки...")
+
         b_run, b_clr = st.columns([3, 1])
         if b_run.button("Запустить проверку", type="primary", use_container_width=True):
             chk_run = mem.check_trial_and_license(user_id, consume=True)
