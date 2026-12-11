@@ -105,10 +105,10 @@ mem = get_engine()
 if "mx_contour" not in st.session_state:
     st.session_state["mx_contour"] = f"private_{uuid.uuid4().hex[:10]}"
 user_id = st.session_state["mx_contour"]
-import inspect
-if "industry" not in inspect.signature(mem.draft_or_audit_document).parameters:
+if not hasattr(mem, "get_playbook"):
     st.cache_resource.clear()
     mem = get_engine()
+
 
 
 
