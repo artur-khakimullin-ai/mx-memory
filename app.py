@@ -289,8 +289,9 @@ with tab_user:
             with st.container(border=True):
                 st.markdown('<div style="font-size:13.5px; font-weight:700; margin-bottom:6px; text-align:left;">Загрузите или перетащите сюда файлы, или вставьте текст договора / контракта / ДС / сметы:</div>', unsafe_allow_html=True)
                 f_inline_list = st.file_uploader("Загрузить файлы", type=["docx", "pdf", "xlsx", "txt", "jpg", "jpeg", "png"], accept_multiple_files=True, key=f"f_in_{rst_v}", label_visibility="collapsed")
-                q_body = st.text_area("Текст документа:", height=120, key=f"q_body_{rst_v}", label_visibility="collapsed", placeholder="Вставьте текст договора, контракта, ДС или сметы сюда (если не загружаете файлом)...")
-            q_main = st.text_input("Уточнение или вопрос (необязательно — можно сразу нажать кнопку ниже):", key=f"q_in_{rst_v}", placeholder="Например: Проверь на риски / Найди все штрафы и сроки...")
+                q_body = st.text_area("Текст документа:", height=130, key=f"q_body_{rst_v}", label_visibility="collapsed", placeholder="Вставьте текст договора, контракта, ДС или сметы сюда (если не загружаете файлом)...")
+            q_main = st.text_input("Задача или вопрос по документу:", key=f"q_in_{rst_v}", placeholder="Например: Составь договор поставки или найди условия о гарантии...") if mode_ui.startswith("3.") else ""
+
 
         b_run, b_clr = st.columns([3, 1])
         if b_run.button("Запустить проверку", type="primary", use_container_width=True):
