@@ -717,7 +717,8 @@ with tab_pro:
     with st.expander("2. Официальная печать протокола для руководства (PDF / Word)", expanded=False):
         p_c1, p_c2 = st.columns(2)
         with p_c1:
-            auth_code = st.text_input("Код уполномоченного лица:", value="AUTH-2026-8491", type="password")
+            auth_code = st.text_input("Код уполномоченного лица:", value="", type="password", placeholder="Введите код доступа...")
+
         with p_c2:
             signer_fio = st.text_input("ФИО и должность ответственного:", value="Главный специалист")
         if auth_code.strip():
