@@ -877,7 +877,8 @@ class MXMemory:
         if is_quint:
             self.add(q, user_id=user_id, doc_name="Логический_разбор_ДС.txt")
             q_items = [self._compile_quintuplet(s) for s in _safe_split_sentences(q) if len(s) > 15]
-            findings = self.audit_sanctions_and_risks(q, user_id=user_id)
+            findings = self.audit_sanctions_and_risks(q, user_id=user_id, party_role=party_role, industry=industry)
+
             lines_q = [f"ДЕТЕРМИНИРОВАННЫЙ РАЗБОР КВИНТУПЛЕТОВ И ВЕРСИОННОСТИ ({rf['date']})\n"]
             for i, qi in enumerate(q_items, 1):
                 st_lbl = "АРХИВ (Утратил силу)" if "утративш" in qi["object"].lower() or "отменяет" in qi["predicate"].lower() else "ДЕЙСТВУЕТ"
@@ -1343,7 +1344,8 @@ class MXMemory:
         for _, raw_s in state["active_sentences"]:
             cm = re.match(r'^(\d+\.\d+)\.?\s+(.+)$', raw_s.strip())
             if cm:
-                clause_map[cm.group(1)] = cm.group(2)[:240]
+                clause_map[cm.group(1)] = cm.group(2)[:600]
+
         for idx, (_, sent) in enumerate(state["active_sentences"], 1):
             refs = re.findall(r'(?:п\.|пп\.|пункт\w*)\s*(\d+\.\d+)', sent.lower())
             extra_ctx = " ".join(f"[Связанный п. {r}: {clause_map[r]}]" for r in dict.fromkeys(refs) if r in clause_map and clause_map[r] not in sent)
