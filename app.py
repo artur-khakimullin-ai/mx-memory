@@ -141,7 +141,7 @@ st.markdown(f"""
 
 
 nav1, nav2, nav3 = st.columns([1.2, 1.2, 1.1])
-if nav1.button("О системе и архитектуре", use_container_width=True):
+if nav1.button("MX-Memory — применение и архитектура", use_container_width=True):
     st.session_state["mx_show_about"] = not st.session_state.get("mx_show_about", False)
     st.session_state["mx_show_psi"] = False
 if nav2.button("Паспорт ИБ и методика ПСИ", use_container_width=True):
