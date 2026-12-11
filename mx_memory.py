@@ -58,8 +58,11 @@ def _resolve_homographs(sentence: str) -> List[str]:
 class MXMemory:
     def __init__(self, db_path: str = "mx_memory.db"):
         self.db_path = db_path
-        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self.conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
+        self.conn.execute("PRAGMA journal_mode=WAL;")
+        self.conn.execute("PRAGMA synchronous=NORMAL;")
         self._init_db()
+
 
     def _init_db(self):
         self.conn.execute("""
@@ -632,11 +635,18 @@ class MXMemory:
                     rows = list(ws.iter_rows(values_only=True))
                     if not rows:
                         continue
-                    headers = [str(h or "").strip() for h in rows[0]]
-                    for r_idx, row in enumerate(rows[1:2500], 2):
-                        pairs = [f"{headers[i]}: {val}" for i, val in enumerate(row) if i < len(headers) and headers[i] and val is not None]
+                    hdr_i = 0
+                    for idx_r, r_cand in enumerate(rows[:20]):
+                        non_empty = [str(x).strip() for x in r_cand if x is not None and str(x).strip()]
+                        if len(non_empty) >= 3 and any(k in " ".join(non_empty).lower() for k in ("наименован", "цена", "стоимост", "кол", "ед.", "шифр", "позиц", "итого")):
+                            hdr_i = idx_r
+                            break
+                    headers = [str(h or f"Кол.{i+1}").strip() for i, h in enumerate(rows[hdr_i])]
+                    for r_idx, row in enumerate(rows[hdr_i + 1:2500], hdr_i + 2):
+                        pairs = [f"{headers[i]}: {val}" for i, val in enumerate(row) if i < len(headers) and val is not None and str(val).strip()]
                         if pairs:
                             lines.append(f"Лист {sh}, строка {r_idx}: " + ", ".join(pairs) + ".")
+
                 return "\n".join(lines)
             if name.endswith(".pdf"):
                 if isinstance(file_path_or_buf, str):
@@ -1123,8 +1133,12 @@ class MXMemory:
                     return None
             return None
 
+        _homoglyph_tr = str.maketrans("aceopxyABCEHKMOPTXY", "асеорхуАВСЕНКМОРТХУ")
+        clean_raw = re.sub(r'[\xad\u200b\u200c\u200d\ufeff]', '', raw_text or "")
+        clean_raw = re.sub(r'(?<=[А-ЯЁа-яё])[aceopxyABCEHKMOPTXY]+|[aceopxyABCEHKMOPTXY]+(?=[А-ЯЁа-яё])', lambda m: m.group(0).translate(_homoglyph_tr), clean_raw)
         # Разрезаем пакет на слои по заголовкам ДС и Приложений/Спецификаций
-        parts = re.split(r'(?=\n\s*(?:ДОПОЛНИТЕЛЬНОЕ\s+СОГЛАШЕНИЕ|ПРИЛОЖЕНИЕ|СПЕЦИФИКАЦИЯ)\s*№?\s*\d*)', raw_text or "", flags=re.I)
+        parts = re.split(r'(?=\n\s*(?:ДОПОЛНИТЕЛЬНОЕ\s+СОГЛАШЕНИЕ|ПРИЛОЖЕНИЕ|СПЕЦИФИКАЦИЯ)\s*№?\s*\d*)', clean_raw, flags=re.I)
+
         layers = []
         for idx, part in enumerate(parts):
             p_clean = part.strip()
